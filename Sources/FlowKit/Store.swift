@@ -11,14 +11,14 @@ import SwiftUI
 ///
 /// Code that holds the store sends the reducer's `Action` through `send(_:)`. What the
 /// reducer's own effects send is its `Event`, which the store delivers itself and offers
-/// no public way to send. A reducer that doesn't declare `Event` uses `Action` for both.
+/// no public way to send. A reducer that declares no `Event` has effects that send nothing back.
 ///
 /// This class also handles asynchronous state updates and supports side effects through the
 /// reducer's `Effect` mechanism.
 ///
 /// All mutation is MainActor-isolated: state, the reducer, and the effect registry live on
-/// MainActor. Only the user's `async` effect body runs off-actor; follow-up actions hop
-/// back via `Send` for dispatch.
+/// MainActor. Only the user's `async` effect body runs off-actor; the events it sends hop
+/// back via `Send` for delivery.
 ///
 /// - Parameters:
 ///   - R: The type of the reducer, which conforms to the `Reducer` protocol and defines
@@ -123,8 +123,7 @@ final public class Store<R: Reducer> {
         return Resolution(state: currentState, effect: effect)
     }
 
-    /// The action or event a message carries, for logging. A reducer with a single
-    /// list of actions logs the same text whichever way the action arrived.
+    /// The action or event a message carries, for logging.
     private func payload(of message: R.Message) -> Any {
         switch message {
         case let .action(action): action

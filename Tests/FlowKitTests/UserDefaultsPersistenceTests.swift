@@ -16,7 +16,9 @@ private enum CounterAction {
 private struct DefaultsCounterReducer: Reducer {
     typealias State = CounterState
 
-    func reduce(into state: inout State, action: CounterAction) -> Effect<CounterAction> {
+    typealias Action = CounterAction
+
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
         state.value += 1
         return .none
     }
@@ -31,7 +33,9 @@ private struct RenamedCounterState: Codable, Equatable, Sendable {
 private struct RenamedCounterReducer: Reducer {
     typealias State = RenamedCounterState
 
-    func reduce(into state: inout State, action: CounterAction) -> Effect<CounterAction> {
+    typealias Action = CounterAction
+
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
         state.value += 1
         return .none
     }

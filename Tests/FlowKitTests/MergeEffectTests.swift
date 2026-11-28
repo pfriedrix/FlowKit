@@ -160,7 +160,6 @@ final class MergeTestReducer: Reducer {
 
     enum Action {
         case increment
-        case setMessage(String)
         case mergeEmpty
         case mergeSingleIncrement
         case mergeTwoIncrements
@@ -171,37 +170,45 @@ final class MergeTestReducer: Reducer {
         case conditionalMerge(shouldIncrement: Bool)
     }
 
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .increment:
+    /// What the merges deliver. `increment` and `mergeTwoIncrements` are also actions,
+    /// so a test can send them directly.
+    enum Event {
+        case increment
+        case setMessage(String)
+        case mergeTwoIncrements
+    }
+
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.increment), .event(.increment):
             state.count += 1
             state.actionLog.append("increment")
             return .none
 
-        case .setMessage(let message):
+        case .event(.setMessage(let message)):
             state.message = message
             state.actionLog.append("setMessage(\(message))")
             return .none
 
-        case .mergeEmpty:
+        case .action(.mergeEmpty):
             return .merge()
 
-        case .mergeSingleIncrement:
+        case .action(.mergeSingleIncrement):
             return .merge(.increment)
 
-        case .mergeTwoIncrements:
+        case .action(.mergeTwoIncrements), .event(.mergeTwoIncrements):
             return .merge(.increment, .increment)
 
-        case .mergeThreeIncrements:
+        case .action(.mergeThreeIncrements):
             return .merge(.increment, .increment, .increment)
 
-        case .mergeTenIncrements:
+        case .action(.mergeTenIncrements):
             return .merge(
                 .increment, .increment, .increment, .increment, .increment,
                 .increment, .increment, .increment, .increment, .increment
             )
 
-        case .mergeMixedActions:
+        case .action(.mergeMixedActions):
             return .merge(
                 .increment,
                 .setMessage("Message 1"),
@@ -209,7 +216,7 @@ final class MergeTestReducer: Reducer {
                 .setMessage("Message 2")
             )
 
-        case .nestedMerge:
+        case .action(.nestedMerge):
             // First merge will trigger more merges
             return .merge(
                 .increment,
@@ -217,7 +224,7 @@ final class MergeTestReducer: Reducer {
                 .mergeTwoIncrements   // This will add 2 more
             )
 
-        case .conditionalMerge(let shouldIncrement):
+        case .action(.conditionalMerge(let shouldIncrement)):
             if shouldIncrement {
                 return .merge(.increment, .increment)
             } else {

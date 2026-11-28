@@ -28,34 +28,34 @@ struct PersistedBindingTests {
             case ignoreUpdate
         }
 
-        func reduce(into state: inout State, action: Action) -> Effect<Action> {
-            switch action {
-            case .updateSomeState(let newValue):
+        func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+            switch message {
+            case .action(.updateSomeState(let newValue)):
                 state.someStateProperty = newValue
                 return .none
 
-            case .updateAnotherState(let newValue):
+            case .action(.updateAnotherState(let newValue)):
                 state.anotherStateProperty = newValue
                 return .none
 
-            case .updateBooleanFlag(let newValue):
+            case .action(.updateBooleanFlag(let newValue)):
                 state.booleanFlag = newValue
                 return .none
 
-            case .updateDeepNestedProperty(let newValue):
+            case .action(.updateDeepNestedProperty(let newValue)):
                 state.nestedState.someDeepProperty = newValue
                 return .none
 
-            case .resetState:
+            case .action(.resetState):
                 state = State() // Reset to initial state
                 return .none
 
-            case .complexMutation(let someString, let someInt):
+            case .action(.complexMutation(let someString, let someInt)):
                 state.someStateProperty = someString
                 state.anotherStateProperty = someInt
                 return .none
 
-            case .ignoreUpdate:
+            case .action(.ignoreUpdate):
                 return .none
             }
         }

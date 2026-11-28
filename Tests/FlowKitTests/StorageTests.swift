@@ -14,11 +14,11 @@ struct StorageTests {
             case decrement
         }
 
-        func reduce(into state: inout State, action: Action) -> Effect<Action> {
-            switch action {
-            case .increment:
+        func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+            switch message {
+            case .action(.increment):
                 state.value += 1
-            case .decrement:
+            case .action(.decrement):
                 state.value -= 1
             }
             return .none
@@ -129,18 +129,21 @@ struct StorageTests {
 
             enum Action {
                 case increment
+            }
+
+            enum Event {
                 case triggerDecrement
                 case decrement
             }
 
-            func reduce(into state: inout State, action: Action) -> Effect<Action> {
-                switch action {
-                case .increment:
+            func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+                switch message {
+                case .action(.increment):
                     state.value += 1
                     return .send(.triggerDecrement)
-                case .triggerDecrement:
+                case .event(.triggerDecrement):
                     return .send(.decrement)
-                case .decrement:
+                case .event(.decrement):
                     state.value -= 1
                     return .none
                 }
@@ -156,7 +159,7 @@ struct StorageTests {
         let store = Store(reducer: reducer, default: initialState, persistence: recording)
         store.send(.increment)  // +1, then trigger decrement -> -1
 
-        // Then: one save for the default state, then one per action in the chain
+        // Then: one save for the default state, then one for the action and each event it leads to
         try await waitForStateChange(timeout: 5.0) { recording.saves.count == 4 }
         #expect(recording.saves.last?.value == 0)  // Final value should be 0 after both increment and decrement
     }
@@ -172,9 +175,9 @@ struct StorageTests {
                 case decrement
             }
 
-            func reduce(into state: inout State, action: Action) -> Effect<Action> {
-                switch action {
-                case .decrement:
+            func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+                switch message {
+                case .action(.decrement):
                     if state.value > 0 {
                         state.value -= 1
                     }
@@ -231,18 +234,21 @@ private struct AsyncEffectReducer: Reducer {
 
     enum Action {
         case increment
+    }
+
+    enum Event {
         case delayedIncrement
     }
 
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .increment:
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.increment):
             state.value += 1
             return .run(priority: .medium) { send in
                 try await Task.sleep(nanoseconds: 500_000_000)
                 await send(.delayedIncrement)
             }
-        case .delayedIncrement:
+        case .event(.delayedIncrement):
             state.value += 1
             return .none
         }

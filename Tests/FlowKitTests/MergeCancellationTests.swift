@@ -94,29 +94,32 @@ final class MergeCancellableReducer: Reducer {
     }
 
     enum Action {
-        case increment
         case startMergeWithCancellable
         case startMixedMergeAndRun
         case startCancellableRun
         case cancelMerge
         case cancelRun
+    }
+
+    enum Event {
+        case increment
         case completeTask
     }
 
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .increment:
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .event(.increment):
             state.count += 1
             return .none
 
-        case .startMergeWithCancellable:
+        case .action(.startMergeWithCancellable):
             return .merge(.increment, .increment, .increment)
                 .cancellable(id: "mergeTask", cancelInFlight: true)
 
-        case .startMixedMergeAndRun:
+        case .action(.startMixedMergeAndRun):
             return .merge(.increment, .increment)
 
-        case .startCancellableRun:
+        case .action(.startCancellableRun):
             state.status = "Task Started"
             return .run { send in
                 try await Task.sleep(nanoseconds: 1_000_000_000)
@@ -124,13 +127,13 @@ final class MergeCancellableReducer: Reducer {
             } catch: { _, _ in }
             .cancellable(id: "runTask", cancelInFlight: true)
 
-        case .cancelMerge:
+        case .action(.cancelMerge):
             return .cancel(id: "mergeTask")
 
-        case .cancelRun:
+        case .action(.cancelRun):
             return .cancel(id: "runTask")
 
-        case .completeTask:
+        case .event(.completeTask):
             state.status = "Task Completed"
             return .none
         }

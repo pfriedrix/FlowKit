@@ -3,7 +3,7 @@ import os
 import Testing
 @testable import FlowKit
 
-/// Sends one action from a cancellable effect and records the moment just
+/// Sends one event from a cancellable effect and records the moment just
 /// before it does, so a test can cancel the effect while that send is on its
 /// way to MainActor.
 private struct HopReducer: Reducer {
@@ -14,22 +14,25 @@ private struct HopReducer: Reducer {
     enum Action: Equatable, Sendable {
         case start
         case cancel
+    }
+
+    enum Event: Equatable, Sendable {
         case delivered
     }
 
     let aboutToSend: OSAllocatedUnfairLock<Bool>
 
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .start:
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.start):
             return .run { [aboutToSend] send in
                 aboutToSend.withLock { $0 = true }
                 await send(.delivered)
             }
             .cancellable(id: "hop")
-        case .cancel:
+        case .action(.cancel):
             return .cancel(id: "hop")
-        case .delivered:
+        case .event(.delivered):
             state.delivered += 1
             return .none
         }
@@ -59,6 +62,6 @@ struct CancelledEffectDeliveryTests {
         // Let the queued send reach MainActor.
         try await Task.sleep(nanoseconds: 100_000_000)
 
-        #expect(store.state.delivered == 0, "A cancelled effect must not deliver its action")
+        #expect(store.state.delivered == 0, "A cancelled effect must not deliver its event")
     }
 }

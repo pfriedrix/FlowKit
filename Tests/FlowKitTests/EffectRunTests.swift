@@ -13,18 +13,21 @@ struct EffectRunReducer: Reducer {
         case runThatThrows
         case runThatThrowsWithHandler
         case runThatThrowsWithoutHandler
+    }
+
+    enum Event: Equatable {
         case completed(String)
         case errorCaught(String)
     }
 
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .runWithPriority(let priority):
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.runWithPriority(let priority)):
             return .run(priority: priority) { send in
                 await send(.completed("done"))
             }
 
-        case .runThatThrowsWithHandler:
+        case .action(.runThatThrowsWithHandler):
             return .run { send in
                 throw NSError(domain: "Test", code: 42)
             } catch: { error, send in
@@ -32,23 +35,23 @@ struct EffectRunReducer: Reducer {
                 await send(.errorCaught("code:\(nsError.code)"))
             }
 
-        case .runThatThrowsWithoutHandler:
+        case .action(.runThatThrowsWithoutHandler):
             return .run { send in
                 throw NSError(domain: "Test", code: 99)
             }
 
-        case .runThatThrows:
+        case .action(.runThatThrows):
             return .run { send in
                 throw CancellationError()
             } catch: { error, send in
                 await send(.errorCaught("cancelled"))
             }
 
-        case .completed(let value):
+        case .event(.completed(let value)):
             state.value = value
             return .none
 
-        case .errorCaught(let msg):
+        case .event(.errorCaught(let msg)):
             state.errorMessage = msg
             return .none
         }

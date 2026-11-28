@@ -30,7 +30,7 @@ private struct SelfStoringReducer: Reducer {
         case increment
     }
 
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
         state.value += 1
         return .none
     }
@@ -46,8 +46,10 @@ private struct LegacyReducerA: Reducer {
         var value: String
     }
 
-    func reduce(into state: inout State, action: TextAction) -> Effect<TextAction> {
-        if case let .update(value) = action { state.value = value }
+    typealias Action = TextAction
+
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        if case let .action(.update(value)) = message { state.value = value }
         return .none
     }
 }
@@ -58,8 +60,10 @@ private struct LegacyReducerB: Reducer {
         var value: String
     }
 
-    func reduce(into state: inout State, action: TextAction) -> Effect<TextAction> {
-        if case let .update(value) = action { state.value = value }
+    typealias Action = TextAction
+
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        if case let .action(.update(value)) = message { state.value = value }
         return .none
     }
 }
@@ -71,8 +75,10 @@ private struct MigratedReducer: Reducer {
         var value: String
     }
 
-    func reduce(into state: inout State, action: TextAction) -> Effect<TextAction> {
-        if case let .update(value) = action { state.value = value }
+    typealias Action = TextAction
+
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        if case let .action(.update(value)) = message { state.value = value }
         return .none
     }
 }

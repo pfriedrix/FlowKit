@@ -112,30 +112,28 @@ struct EventNotesReducer: Reducer {
     }
 }
 
-/// A reducer written the way every reducer was before `Event` existed: one list, and
-/// its effect sends an action from that list.
-struct SingleListReducer: Reducer {
+/// Declares no `Event`: every message it gets is an action, and its effects send nothing back.
+struct EventlessReducer: Reducer {
     struct State: Equatable, Sendable {
-        var items: [String] = []
-        var isLoading = false
+        var count = 0
     }
 
     enum Action: Equatable, Sendable {
-        case refreshTapped
-        case loaded([String])
+        case increment
+        case pingTapped
     }
 
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .refreshTapped:
-            state.isLoading = true
-            return .run { send in
-                await send(.loaded(["a", "b"]))
-            }
-        case let .loaded(items):
-            state.isLoading = false
-            state.items = items
+    let pings: OSAllocatedUnfairLock<Int>
+
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.increment):
+            state.count += 1
             return .none
+        case .action(.pingTapped):
+            return .run { [pings] _ in
+                pings.withLock { $0 += 1 }
+            }
         }
     }
 }
@@ -233,44 +231,29 @@ struct EventTests {
         #expect(effect == .none)
     }
 
-    @Test func `Reducer with events still takes an action through the action form`() {
-        let reducer = EventItemsReducer()
-        var viaAction = EventItemsReducer.State()
-        var viaMessage = EventItemsReducer.State()
-
-        let actionEffect = reducer.reduce(into: &viaAction, action: .threeStepsTapped)
-        let messageEffect = reducer.reduce(into: &viaMessage, .action(.threeStepsTapped))
-
-        #expect(actionEffect == messageEffect)
-        #expect(actionEffect == .merge(.step("one"), .step("two"), .step("three")))
-        #expect(viaAction == viaMessage)
-    }
-
     // MARK: - Reducers without events
 
-    @Test func `Reducer without events keeps one list for callers and effects`() async throws {
-        let store = Store(initial: SingleListReducer.State(), reducer: SingleListReducer())
-
-        store.send(.refreshTapped)
-        try await waitForStateChange(timeout: 5.0) { !store.state.isLoading }
-        #expect(store.state.items == ["a", "b"])
-
-        // With one list, a caller can still send what the effect sends.
-        store.send(.loaded(["c"]))
-        #expect(store.state.items == ["c"])
+    @Test func `Reducer that declares no Event has none`() {
+        #expect(EventlessReducer.Event.self == Never.self)
     }
 
-    @Test func `Reducer without events handles either kind of message as an action`() {
-        let reducer = SingleListReducer()
-        var asAction = SingleListReducer.State()
-        var asEvent = SingleListReducer.State()
+    @Test func `Reducer without events handles actions`() {
+        let store = Store(initial: EventlessReducer.State(), reducer: EventlessReducer(pings: .init(initialState: 0)))
 
-        let actionEffect = reducer.reduce(into: &asAction, .action(.loaded(["x"])))
-        let eventEffect = reducer.reduce(into: &asEvent, .event(.loaded(["x"])))
+        store.send(.increment)
+        store.send(.increment)
 
-        #expect(asAction.items == ["x"])
-        #expect(asAction == asEvent)
-        #expect(actionEffect == .none)
-        #expect(eventEffect == .none)
+        #expect(store.state.count == 2)
+    }
+
+    @Test func `Effect of a reducer without events runs and sends nothing back`() async throws {
+        let pings = OSAllocatedUnfairLock(initialState: 0)
+        let store = Store(initial: EventlessReducer.State(), reducer: EventlessReducer(pings: pings))
+
+        store.send(.pingTapped)
+
+        try await waitForStateChange(timeout: 5.0) { pings.withLock { $0 } == 1 }
+        try await waitForStateChange(timeout: 5.0) { store.tasks.isEmpty }
+        #expect(store.state == EventlessReducer.State())
     }
 }

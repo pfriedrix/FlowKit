@@ -38,12 +38,12 @@ struct ManualCounterReducer: Reducer {
         case reset
     }
 
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .increment:
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.increment):
             state.count += 1
             return .send(\.manualLoggerStore, action: .log("MANUAL: Incremented to \(state.count)"))
-        case .reset:
+        case .action(.reset):
             state = .init()
             return .none
         }
@@ -61,12 +61,12 @@ struct ManualLoggerReducer: Reducer {
         case reset
     }
     
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .log(let message):
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.log(let message)):
             state.logs.append(message)
             return .none
-        case .reset:
+        case .action(.reset):
             state = .init()
             return .none
         }
@@ -85,12 +85,12 @@ struct InjectCounterReducer: Reducer {
     }
 
     @MainActor
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .increment:
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.increment):
             state.count += 1
             return .send(\.injectLoggerStore, action: .log("INJECT: Incremented to \(state.count)"))
-        case .reset:
+        case .action(.reset):
             state = .init()
             return .none
         }
@@ -108,12 +108,12 @@ struct InjectLoggerReducer: Reducer {
         case reset
     }
     
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .log(let message):
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.log(let message)):
             state.logs.append(message)
             return .none
-        case .reset:
+        case .action(.reset):
             state = .init()
             return .none
         }
