@@ -1,6 +1,5 @@
 
 import Foundation
-import SwiftUI
 
 /// A type that represents an effect which can trigger a side effect in a state management system.
 ///
@@ -55,12 +54,8 @@ public struct EffectOf<R: Reducer> {
     /// The operation that this effect represents.
     let operation: Operation
 
-    /// Animation applied to the state mutations this effect triggers, if any.
-    let animation: Animation?
-
-    init(operation: Operation, animation: Animation? = nil) {
+    init(operation: Operation) {
         self.operation = operation
-        self.animation = animation
     }
 }
 

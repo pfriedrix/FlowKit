@@ -1,7 +1,6 @@
 import Foundation
 public import Observation
 import os
-import SwiftUI
 
 /// A class responsible for managing the application's state and dispatching actions.
 ///
@@ -228,25 +227,14 @@ final public class Store<R: Reducer> {
         case .none:
             return
         case let .send(message):
-            if let animation = effect.animation {
-                withAnimation(animation) { deliver(message) }
-            } else {
-                deliver(message)
-            }
+            deliver(message)
         case let .merge(messages):
-            if let animation = effect.animation {
-                withAnimation(animation) {
-                    for message in messages { deliver(message) }
-                }
-            } else {
-                for message in messages { deliver(message) }
-            }
+            for message in messages { deliver(message) }
         case let .run(priority, cancellationId, cancelInFlight, operation):
             runEffect(
                 id: cancellationId,
                 cancelInFlight: cancelInFlight,
                 priority: priority,
-                animation: effect.animation,
                 operation: operation
             )
         case let .cancel(id):
@@ -318,7 +306,6 @@ final public class Store<R: Reducer> {
         id: AnyHashable?,
         cancelInFlight: Bool,
         priority: TaskPriority?,
-        animation: Animation?,
         operation: @escaping @Sendable (Send<R>) async -> Void
     ) {
         if let id, cancelInFlight { cancel(id: id) }
@@ -332,11 +319,7 @@ final public class Store<R: Reducer> {
                 // `.cancel(id:)` or `cancelInFlight` may have cancelled this effect
                 // while its send was waiting for MainActor.
                 guard !Task.isCancelled else { return }
-                if let animation {
-                    withAnimation(animation) { self.deliver(message) }
-                } else {
-                    self.deliver(message)
-                }
+                self.deliver(message)
             }
         }
 

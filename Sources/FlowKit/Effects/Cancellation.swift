@@ -28,13 +28,12 @@ extension EffectOf {
                     cancellationId: AnyHashable(id),
                     cancelInFlight: cancelInFlight,
                     operation: operation
-                ),
-                animation: self.animation
+                )
             )
         case var .ask(asking):
             asking.cancellationId = AnyHashable(id)
             asking.cancelInFlight = cancelInFlight
-            return Self(operation: .ask(asking), animation: self.animation)
+            return Self(operation: .ask(asking))
         case .none, .send, .merge, .cancel, .perform, .combine:
             return self
         }
