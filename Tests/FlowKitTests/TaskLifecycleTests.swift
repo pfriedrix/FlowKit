@@ -106,8 +106,8 @@ struct TaskLifecycleTests {
     }
 
     // Test 5: Deallocating the store while a task is still running does not crash.
-    // deinit cancels the task; the background cleanup then hits self?.tasksLock — but
-    // self is nil (weak ref), so the optional chain is a no-op instead of a crash.
+    // deinit cancels the task; its cleanup then reaches for the store through a weak
+    // reference that is already nil, so it is a no-op instead of a crash.
     @Test func `Store dealloc while task running does not crash`() async throws {
         var store: Store<AsyncTaskReducer>? = Store(
             initial: AsyncTaskReducer.State(),

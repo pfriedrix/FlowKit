@@ -69,6 +69,12 @@ final public class Store<R: Reducer> {
 
     private(set) var tasks: [UUID: RunningEffect] = [:]
 
+    /// Whether the store has been closed.
+    ///
+    /// A closed store ignores every action sent to it and everything its own effects
+    /// send back, so its state no longer changes.
+    public private(set) var isClosed = false
+
     /// Initializes the store with an initial state and a reducer.
     ///
     /// MainActor-isolated: every `StoreKey.defaultValue` that constructs a store
@@ -88,9 +94,40 @@ final public class Store<R: Reducer> {
     /// This method processes the action through the reducer, applies any state updates,
     /// and triggers associated effects, which may include further messages or asynchronous operations.
     ///
+    /// A closed store ignores the action.
+    ///
     /// - Parameter action: The action to send to the reducer for processing.
     public func send(_ action: Action) {
         deliver(.action(action))
+    }
+
+    /// Stops the store: cancels every effect it has in flight and makes it ignore
+    /// everything sent to it from now on.
+    ///
+    /// Call it when what the store stands for is gone, such as a screen that was
+    /// closed, while something may still hold the store. A store that nothing holds
+    /// any more cancels its effects on its own.
+    ///
+    /// Closing is final, and closing a closed store does nothing.
+    ///
+    /// - Note: Cancellation is cooperative. An effect that doesn't observe it runs to
+    ///   its end, but whatever it sends afterwards is ignored.
+    public func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        cancelAll()
+        logger.info("\(name): store closed")
+    }
+
+    /// Cancels the store's in-flight effects once nothing holds the store any more.
+    isolated deinit {
+        cancelAll()
+    }
+
+    /// Cancels every in-flight effect and empties the registry.
+    private func cancelAll() {
+        for entry in tasks.values { entry.task.cancel() }
+        tasks.removeAll()
     }
 
     /// Hands a message to the reducer: an action from `send(_:)`, or whatever one of
@@ -102,6 +139,10 @@ final public class Store<R: Reducer> {
     ///
     /// - Parameter message: The message to hand to the reducer for processing.
     func deliver(_ message: R.Message) {
+        guard !isClosed else {
+            logger.info("\(name): ignored `\(payload(of: message))`, the store is closed")
+            return
+        }
         logger.action("\(name).\(payload(of: message))")
         dispatch(state, message)
     }
