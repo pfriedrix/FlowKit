@@ -37,7 +37,7 @@ struct CounterReducer: Reducer {
     struct State: Equatable, Sendable { var count = 0 }
     enum Action: Sendable { case increment, decrement }
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
         switch message {
         case .action(.increment): state.count += 1; return .none
         case .action(.decrement): state.count -= 1; return .none
@@ -89,17 +89,17 @@ public protocol Reducer<State, Action>: Sendable {
     associatedtype Event: Sendable = Never
 
     @MainActor
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event>
+    func reduce(into state: inout State, _ message: Message) -> Effect<Message>
 }
 ```
 
 `Action` lists what code that holds the store may send. `reduce` receives each one wrapped in a `Message`, as `.action(...)`, the way the [Quick start](#quick-start) shows.
 
-`Event` is optional. A reducer that doesn't declare it has no events: every message is an action, and its effects send nothing back.
+`Event` is optional. A reducer that doesn't declare it has no events: every message is an action.
 
 ### Events
 
-A reducer whose effects report back declares a second list, `Event`. Callers can't send what is in it:
+A reducer declares a second list, `Event`, for what only its own effects may send, such as the result of a request. Callers can't send what is in it:
 
 ```swift
 struct ItemsReducer: Reducer {
@@ -110,7 +110,7 @@ struct ItemsReducer: Reducer {
 
     let api: ItemsAPI
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
         switch message {
         case .action(.refreshTapped):
             state.isLoading = true
@@ -129,7 +129,9 @@ store.send(.refreshTapped)   // compiles
 store.send(.loaded([]))      // error: type 'ItemsReducer.Action' has no member 'loaded'
 ```
 
-`Message` is `.action(Action)` or `.event(Event)`. The store builds it: `send(_:)` wraps an action, and whatever an effect sends arrives as an event. The compiler enforces both directions — a caller can't send an `Event`, and an effect can't send an `Action`. When two entry points do the same work, list them in one branch (`case .action(.refreshTapped), .action(.onAppear):`).
+`Message` is `.action(Action)` or `.event(Event)`. The store builds it: `send(_:)` wraps an action, and what an effect sends arrives as whichever of the two it sent. The compiler keeps a caller from sending an `Event`; the store has no public way to take one.
+
+An effect can send either kind. Sending an action from an effect is the same as a caller sending it, so `return .send(.refreshTapped)` re-runs what the button does. What an effect should report and a caller must not fake belongs in `Event`.
 
 If your app has its own type named `Message`, that type wins inside the reducer; spell the parameter `Self.Message` there.
 
@@ -157,7 +159,7 @@ func reduce(into state: inout State, action: Action) -> Effect<Action> {
 enum Action { case refreshTapped }
 enum Event { case loaded([Item]) }
 
-func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
     switch message {
     case .action(.refreshTapped):
         return .run { send in await send(.loaded(try await api.items())) }
@@ -168,20 +170,20 @@ func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
 }
 ```
 
-1. Change the signature to `reduce(into:_:)`, returning `Effect<Event>`, and switch over `message`.
+1. Change the signature to `reduce(into:_:)`, returning `Effect<Message>`, and switch over `message`.
 2. Wrap each case in `.action(...)`.
-3. Move every case that an effect sends — with `.send`, `.merge`, or `send` inside `.run` — to a new `Event` enum, and wrap it in `.event(...)` instead.
-4. A case that both callers and effects send goes in both lists and is handled in one branch: `case .action(.increment), .event(.increment):`.
 
-A reducer whose effects send nothing needs only the first two steps.
+That is enough to compile: effects keep sending the same cases, which are still actions, and callers can still send them too.
+
+3. To stop callers from sending a case, move it to an `Event` enum and wrap it in `.event(...)` instead. Do this for whatever only an effect should send, such as the result of a request.
 
 ## Effect
 
-An `Effect` is the only return type from a reducer. What it sends back is the reducer's `Event`. It carries one of:
+An `Effect` is the only return type from a reducer. A reducer returns `Effect<Message>`: what it sends back is one of the reducer's own actions or events. It carries one of:
 
 - `.none` — no side effect
-- `.send(Event)` — deliver a follow-up event
-- `.merge(Event...)` — deliver several events in order
+- `.send(...)` — deliver a follow-up action or event
+- `.merge(...)` — deliver several actions, or several events, in order
 - `.run { send in … }` — run an async closure, optionally `throws`, with an optional `catch` handler
 - `.cancel(id:)` — cancel an in-flight cancellable run
 
@@ -195,7 +197,9 @@ case .action(.fetchUser(let id)):
     }
 ```
 
-Inside a `.run`, `send` is a `Send<Event>` you call as a function. Each call hops to MainActor and delivers the event to this store. To dispatch into a *different* shared store, pass a key path and one of that store's actions:
+Pass the action or the event itself: `.send(.loaded(items))`, `.merge(.increment, .increment)`. To put both kinds in one `merge`, wrap them: `.merge(.action(.reload), .event(.finished))`. If an action and an event share a case name, the bare form is ambiguous; wrap it the same way.
+
+Inside a `.run`, `send` is a `Send<Message>` you call as a function with an action or an event. Each call hops to MainActor and delivers it to this store. To dispatch into a *different* shared store, pass a key path and one of that store's actions:
 
 ```swift
 return .run { send in

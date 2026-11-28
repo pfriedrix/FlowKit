@@ -11,8 +11,8 @@
 ///
 /// - Parameters:
 ///   - State: The type representing the application state being managed.
-///   - Event: The type the resulting effect sends back: the reducer's `Event`.
-struct Resolution<State: Sendable, Event: Sendable> {
+///   - Message: The type the resulting effect sends back: the reducer's `Message`.
+struct Resolution<State: Sendable, Message: Sendable> {
     
     /// The updated state after the action has been applied.
     ///
@@ -23,7 +23,7 @@ struct Resolution<State: Sendable, Event: Sendable> {
     /// The effect that should be executed as a result of the state change.
     ///
     /// Effects represent side effects such as network requests, database operations,
-    /// or further events that should be delivered. The effect is handled separately
+    /// or further messages that should be delivered. The effect is handled separately
     /// from the state update to maintain the purity of the reduction process.
-    let effect: Effect<Event>
+    let effect: Effect<Message>
 }

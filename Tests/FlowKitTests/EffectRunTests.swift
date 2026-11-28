@@ -20,7 +20,7 @@ struct EffectRunReducer: Reducer {
         case errorCaught(String)
     }
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
         switch message {
         case .action(.runWithPriority(let priority)):
             return .run(priority: priority) { send in

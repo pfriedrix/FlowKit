@@ -20,21 +20,15 @@ struct ReducerSyncTests {
             case reset
         }
 
-        /// `increment` and `setMessage` are also what this reducer's effects send back.
-        enum Event: Equatable, Sendable {
-            case increment
-            case setMessage(String)
-        }
-
-        func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
             switch message {
-            case .action(.increment), .event(.increment):
+            case .action(.increment):
                 state.count += 1
                 return .none
             case .action(.decrement):
                 state.count -= 1
                 return .none
-            case .action(.setMessage(let text)), .event(.setMessage(let text)):
+            case .action(.setMessage(let text)):
                 state.message = text
                 return .none
             case .action(.start):

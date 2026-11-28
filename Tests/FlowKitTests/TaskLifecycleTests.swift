@@ -15,7 +15,7 @@ final class AsyncTaskReducer: Reducer {
         case taskCompleted
     }
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
         switch message {
         case .action(.startShortTask):
             return .run { send in
