@@ -171,7 +171,7 @@ final class MergeTestReducer: Reducer {
         case conditionalMerge(shouldIncrement: Bool)
     }
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<MergeTestReducer> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.increment):
             state.count += 1

@@ -17,7 +17,7 @@ struct CancelInFlightReducer: Reducer {
 
     let cancelInFlight: Bool
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Self> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.startTask(let value)):
             return .run { send in

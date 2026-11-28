@@ -12,7 +12,7 @@ struct DummyReducer: Reducer {
         case increment
     }
     
-    func reduce(into state: inout State, _ message: Message) -> Effect<Self> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.increment):
             state.value += 1

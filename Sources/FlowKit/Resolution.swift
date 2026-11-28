@@ -24,5 +24,5 @@ struct Resolution<R: Reducer> {
     /// Effects represent side effects such as network requests, database operations,
     /// or further messages that should be delivered. The effect is handled separately
     /// from the state update to maintain the purity of the reduction process.
-    let effect: Effect<R>
+    let effect: EffectOf<R>
 }

@@ -4,18 +4,21 @@ import SwiftUI
 
 /// A type that represents an effect which can trigger a side effect in a state management system.
 ///
-/// `Effect` encapsulates a state-dependent operation, allowing optional messages
+/// An effect encapsulates a state-dependent operation, allowing optional messages
 /// to be sent back as part of a state change, commonly used with reducers to
 /// handle asynchronous tasks or side effects.
 ///
 /// An effect belongs to one reducer, and what it sends back is one of that reducer's
 /// own actions or one of its events: `.send(.loaded(items))`, `await send(.refreshTapped)`.
-/// A reducer returns `Effect<Self>`.
+///
+/// Inside a reducer this type is spelled ``Reducer/Effect``, and that is what
+/// `reduce(into:_:)` returns. Elsewhere it is `EffectOf<ItemsReducer>` or
+/// `ItemsReducer.Effect`.
 ///
 /// - Parameters:
 ///   - R: The reducer the effect belongs to.
-public struct Effect<R: Reducer> {
-    /// An enumeration describing the types of operations an `Effect` can perform.
+public struct EffectOf<R: Reducer> {
+    /// An enumeration describing the types of operations an effect can perform.
     ///
     /// - `none`: Represents the absence of an effect.
     /// - `send`: Directly sends a message.
@@ -49,7 +52,7 @@ public struct Effect<R: Reducer> {
     }
 }
 
-extension Effect {
+extension EffectOf {
     /// A no-operation effect.
     ///
     /// Use this static property when no effect is needed, making it easier to return
@@ -64,7 +67,7 @@ extension Effect {
     ///   - priority: The priority for the asynchronous task. Default is `nil`.
     ///   - operation: A closure representing the asynchronous task.
     ///   - handler: A closure to handle errors thrown by the operation, if any.
-    /// - Returns: An `Effect` that runs the specified operation.
+    /// - Returns: An effect that runs the specified operation.
     public static func run(
         priority: TaskPriority? = nil,
         operation: @escaping @Sendable (_ send: Send<R>) async throws -> Void,
@@ -91,7 +94,7 @@ extension Effect {
     /// Creates an effect that immediately sends one of the reducer's own actions.
     ///
     /// - Parameter action: The action to be sent.
-    /// - Returns: An `Effect` that delivers the specified action.
+    /// - Returns: An effect that delivers the specified action.
     public static func send(_ action: R.Action) -> Self {
         Self(operation: .send(.action(action)))
     }
@@ -99,7 +102,7 @@ extension Effect {
     /// Creates an effect that immediately sends one of the reducer's events.
     ///
     /// - Parameter event: The event to be sent.
-    /// - Returns: An `Effect` that delivers the specified event.
+    /// - Returns: An effect that delivers the specified event.
     public static func send(_ event: R.Event) -> Self {
         Self(operation: .send(.event(event)))
     }
@@ -110,7 +113,7 @@ extension Effect {
     /// Use it when an action and an event share a case name, so the bare name is ambiguous.
     ///
     /// - Parameter message: The message to be sent.
-    /// - Returns: An `Effect` that delivers the specified message.
+    /// - Returns: An effect that delivers the specified message.
     public static func send(_ message: R.Message) -> Self {
         Self(operation: .send(message))
     }
@@ -120,7 +123,7 @@ extension Effect {
     /// - Parameters:
     ///   - first: The first action to be sent.
     ///   - rest: The actions to be sent after it, in order.
-    /// - Returns: An `Effect` that delivers the specified actions.
+    /// - Returns: An effect that delivers the specified actions.
     public static func merge(_ first: R.Action, _ rest: R.Action...) -> Self {
         merge(([first] + rest).map { .action($0) })
     }
@@ -130,7 +133,7 @@ extension Effect {
     /// - Parameters:
     ///   - first: The first event to be sent.
     ///   - rest: The events to be sent after it, in order.
-    /// - Returns: An `Effect` that delivers the specified events.
+    /// - Returns: An effect that delivers the specified events.
     public static func merge(_ first: R.Event, _ rest: R.Event...) -> Self {
         merge(([first] + rest).map { .event($0) })
     }
@@ -141,7 +144,7 @@ extension Effect {
     /// With no messages it is `.none`.
     ///
     /// - Parameter messages: The messages to be sent in order.
-    /// - Returns: An `Effect` that delivers the specified messages.
+    /// - Returns: An effect that delivers the specified messages.
     public static func merge(_ messages: R.Message...) -> Self {
         merge(messages)
     }
@@ -152,7 +155,7 @@ extension Effect {
     }
 }
 
-extension Effect {
+extension EffectOf {
     /// Returns `true` if this effect represents no operation.
     public var isNone: Bool {
         if case .none = operation { return true }
@@ -160,13 +163,13 @@ extension Effect {
     }
 }
 
-extension Effect: Equatable where R.Action: Equatable, R.Event: Equatable {
+extension EffectOf: Equatable where R.Action: Equatable, R.Event: Equatable {
     /// Structural equality for effects whose actions and events are `Equatable`.
     ///
     /// `.run` effects compare by `TaskPriority`, `cancellationId`, and
     /// `cancelInFlight` — the closure itself is treated as opaque, since
     /// closures cannot be compared.
-    public static func == (lhs: Effect, rhs: Effect) -> Bool {
+    public static func == (lhs: EffectOf, rhs: EffectOf) -> Bool {
         switch (lhs.operation, rhs.operation) {
         case (.none, .none):
             return true

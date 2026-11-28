@@ -135,7 +135,7 @@ final public class Store<R: Reducer> {
     /// Handles the provided effect. `.send`/`.merge` deliver synchronously; `.run`
     /// spawns a detached Task via `runEffect`; `.cancel` looks up and cancels an
     /// entry in the registry.
-    private func handle(_ effect: Effect<R>) {
+    private func handle(_ effect: EffectOf<R>) {
         switch effect.operation {
         case .none:
             return

@@ -1,6 +1,6 @@
 public import SwiftUI
 
-extension Effect {
+extension EffectOf {
     /// Applies a SwiftUI animation to everything this effect sends.
     ///
     /// Passing `nil` explicitly clears any animation previously attached to the

@@ -1,23 +1,21 @@
 /// What reaches a reducer: an action sent from outside the store, or an event sent by
 /// one of the reducer's own effects.
 ///
-/// Inside a reducer this type is spelled ``Reducer/Message``. Only the store creates
-/// its values: `Store.send(_:)` wraps what it is given in `.action`, and whatever an
-/// effect sends arrives as `.event`.
+/// Inside a reducer this type is spelled ``Reducer/Message``. `Store.send(_:)` wraps
+/// what it is given in `.action`; an effect sends back either kind.
 ///
 /// - Parameters:
-///   - Action: What code outside the store may send.
-///   - Event: What only the reducer's own effects may send.
-public enum ReducerMessage<Action: Sendable, Event: Sendable>: Sendable {
+///   - R: The reducer the message is for.
+public enum MessageOf<R: Reducer>: Sendable {
 
-    /// An action sent from outside the store, through `Store.send(_:)`.
-    case action(Action)
+    /// One of the reducer's actions: what code outside the store may send.
+    case action(R.Action)
 
-    /// An event sent by one of the reducer's own effects.
-    case event(Event)
+    /// One of the reducer's events: what only its own effects may send.
+    case event(R.Event)
 }
 
-extension ReducerMessage: Equatable where Action: Equatable, Event: Equatable {}
+extension MessageOf: Equatable where R.Action: Equatable, R.Event: Equatable {}
 
 /// A protocol that defines the basic requirements for a reducer in a state management system.
 ///
@@ -30,7 +28,7 @@ extension ReducerMessage: Equatable where Action: Equatable, Event: Equatable {}
 /// ```swift
 /// enum Action { case increment, decrement }
 ///
-/// func reduce(into state: inout State, _ message: Message) -> Effect<Self> {
+/// func reduce(into state: inout State, _ message: Message) -> Effect {
 ///     switch message {
 ///     case .action(.increment):
 ///         state.count += 1
@@ -49,7 +47,7 @@ extension ReducerMessage: Equatable where Action: Equatable, Event: Equatable {}
 /// enum Action { case refreshTapped }
 /// enum Event { case loaded([Item]) }
 ///
-/// func reduce(into state: inout State, _ message: Message) -> Effect<Self> {
+/// func reduce(into state: inout State, _ message: Message) -> Effect {
 ///     switch message {
 ///     case .action(.refreshTapped):
 ///         state.isLoading = true
@@ -92,7 +90,7 @@ public protocol Reducer<State, Action>: Sendable {
     ///   - message: The action or the event to apply to the state.
     /// - Returns: An effect that may trigger further state updates.
     @MainActor
-    func reduce(into state: inout State, _ message: Message) -> Effect<Self>
+    func reduce(into state: inout State, _ message: Message) -> Effect
 }
 
 extension Reducer {
@@ -101,5 +99,12 @@ extension Reducer {
     ///
     /// If the app has its own type named `Message`, that type wins inside the reducer.
     /// Spell this one `Self.Message` there.
-    public typealias Message = ReducerMessage<Action, Event>
+    public typealias Message = MessageOf<Self>
+
+    /// What `reduce(into:_:)` returns: an effect that sends back this reducer's own
+    /// actions and events.
+    ///
+    /// If the app has its own type named `Effect`, that type wins inside the reducer.
+    /// Spell this one `Self.Effect` there.
+    public typealias Effect = EffectOf<Self>
 }

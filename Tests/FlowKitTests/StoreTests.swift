@@ -247,7 +247,7 @@ final class TestReducer: Reducer {
         case incrementAndSetMessage(String)
     }
     
-    func reduce(into state: inout State, _ message: Message) -> Effect<TestReducer> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.increment):
             state.count += 1
@@ -279,7 +279,7 @@ final class RecursiveReducer: Reducer {
         case increment
     }
     
-    func reduce(into state: inout State, _ message: Message) -> Effect<RecursiveReducer> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.triggerRecursion):
             state.value += 1
@@ -300,7 +300,7 @@ final class RollbackReducer: Reducer {
         case incrementWithCondition(shouldRollback: Bool)
     }
     
-    func reduce(into state: inout State, _ message: Message) -> Effect<RollbackReducer> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.incrementWithCondition(let shouldRollback)):
             state.count += 1
@@ -322,7 +322,7 @@ final class ComplexReducer: Reducer {
         case complexMutation(String, Int)
     }
     
-    func reduce(into state: inout State, _ message: Message) -> Effect<ComplexReducer> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.complexMutation(let newString, let newInt)):
             state.someStateProperty = newString

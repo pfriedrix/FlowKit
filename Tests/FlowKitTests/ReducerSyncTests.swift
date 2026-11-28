@@ -20,7 +20,7 @@ struct ReducerSyncTests {
             case reset
         }
 
-        func reduce(into state: inout State, _ message: Message) -> Effect<Self> {
+        func reduce(into state: inout State, _ message: Message) -> Effect {
             switch message {
             case .action(.increment):
                 state.count += 1
