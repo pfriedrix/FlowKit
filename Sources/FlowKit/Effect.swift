@@ -9,7 +9,8 @@ import SwiftUI
 /// handle asynchronous tasks or side effects.
 ///
 /// - Parameters:
-///   - Action: The type of action the effect can dispatch.
+///   - Action: The type the effect sends back to its own reducer. This is the reducer's
+///     `Event`; for a reducer that doesn't declare `Event`, it is the reducer's `Action`.
 public struct Effect<Action: Sendable> {
     /// An enumeration describing the types of operations an `Effect` can perform.
     ///
@@ -141,7 +142,8 @@ extension Effect: Equatable where Action: Equatable {
 /// for dispatch and resumes them on return. No internal Task spawning.
 ///
 /// - Parameters:
-///   - Action: The type of action to send.
+///   - Action: The type to send back to the effect's own reducer. This is the reducer's
+///     `Event`; for a reducer that doesn't declare `Event`, it is the reducer's `Action`.
 public struct Send<Action>: Sendable {
     let send: @Sendable (Action) async -> Void
 
