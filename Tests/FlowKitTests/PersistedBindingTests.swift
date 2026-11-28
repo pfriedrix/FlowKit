@@ -28,7 +28,7 @@ struct PersistedBindingTests {
             case ignoreUpdate
         }
 
-        func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        func reduce(into state: inout State, _ message: Message) -> Effect {
             switch message {
             case .action(.updateSomeState(let newValue)):
                 state.someStateProperty = newValue

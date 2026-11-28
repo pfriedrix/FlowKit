@@ -106,7 +106,7 @@ final class MergeCancellableReducer: Reducer {
         case completeTask
     }
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .event(.increment):
             state.count += 1

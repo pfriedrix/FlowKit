@@ -1,7 +1,7 @@
 public import SwiftUI
 
-extension Effect {
-    /// Applies a SwiftUI animation to all events sent by this effect.
+extension EffectOf {
+    /// Applies a SwiftUI animation to everything this effect sends.
     ///
     /// Passing `nil` explicitly clears any animation previously attached to the
     /// effect — useful when composing effects that inherit an animation you

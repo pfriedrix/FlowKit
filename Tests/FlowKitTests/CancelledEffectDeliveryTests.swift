@@ -22,7 +22,7 @@ private struct HopReducer: Reducer {
 
     let aboutToSend: OSAllocatedUnfairLock<Bool>
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.start):
             return .run { [aboutToSend] send in

@@ -38,7 +38,7 @@ struct ManualCounterReducer: Reducer {
         case reset
     }
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.increment):
             state.count += 1
@@ -61,7 +61,7 @@ struct ManualLoggerReducer: Reducer {
         case reset
     }
     
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.log(let message)):
             state.logs.append(message)
@@ -85,7 +85,7 @@ struct InjectCounterReducer: Reducer {
     }
 
     @MainActor
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.increment):
             state.count += 1
@@ -108,7 +108,7 @@ struct InjectLoggerReducer: Reducer {
         case reset
     }
     
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.log(let message)):
             state.logs.append(message)
@@ -253,7 +253,7 @@ struct EffectSharedTests {
     @Test @MainActor
     func `Send key path variant dispatches to cross store`() async throws {
         manualLoggerStore.send(.reset)
-        let send = Send<Int> { _ in }
+        let send = Send<ManualLoggerReducer> { _ in }
 
         await send(\.manualLoggerStore, action: .log("direct"))
 

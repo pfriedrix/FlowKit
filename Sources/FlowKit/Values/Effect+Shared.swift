@@ -1,7 +1,7 @@
 
 import Foundation
 
-extension Effect {
+extension EffectOf {
     /// Dispatches an action to a shared store instance.
     ///
     /// Use this function to send an action to a store referenced by the given key path in `StoreValues`.
@@ -10,9 +10,9 @@ extension Effect {
     /// - Parameters:
     ///   - keyPath: A key path that identifies the `Store` within `StoreValues`.
     ///   - action: The action to be sent to the store.
-    /// - Returns: An `Effect` that performs no additional work (`.none`).
+    /// - Returns: An effect that performs no additional work (`.none`).
     @MainActor
-    public static func send<R: Reducer, S: Store<R>>(_ keyPath: KeyPath<StoreValues, S>, action: S.Action) -> Self {
+    public static func send<Other: Reducer, S: Store<Other>>(_ keyPath: KeyPath<StoreValues, S>, action: S.Action) -> Self {
         StoreValues.current(keyPath).send(action)
         return .none
     }

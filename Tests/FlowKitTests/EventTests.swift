@@ -8,7 +8,7 @@ extension StoreValues {
     @Inject var eventNotesStore: Store<EventNotesReducer> = Store(initial: EventNotesReducer.State(), reducer: EventNotesReducer())
 }
 
-/// Keeps what callers may send (`Action`) apart from what its own effects report (`Event`).
+/// Keeps what callers may send (`Action`) apart from what only its own effects send (`Event`).
 struct EventItemsReducer: Reducer {
     struct State: Equatable, Sendable {
         var items: [String] = []
@@ -25,6 +25,10 @@ struct EventItemsReducer: Reducer {
         case oneStepTapped
         case threeStepsTapped
         case noteTapped(String)
+        case onAppear
+        case retryTapped
+        case twoTapsTapped
+        case tapThenStepTapped
     }
 
     enum Event: Equatable, Sendable {
@@ -35,7 +39,7 @@ struct EventItemsReducer: Reducer {
 
     struct LoadError: Error {}
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.refreshTapped):
             state.isLoading = true
@@ -65,6 +69,16 @@ struct EventItemsReducer: Reducer {
             return .merge(.step("one"), .step("two"), .step("three"))
         case let .action(.noteTapped(text)):
             return .send(\.eventNotesStore, action: .add(text))
+        case .action(.onAppear):
+            return .send(.refreshTapped)
+        case .action(.retryTapped):
+            return .run { send in
+                await send(.refreshTapped)
+            }
+        case .action(.twoTapsTapped):
+            return .merge(.oneStepTapped, .oneStepTapped)
+        case .action(.tapThenStepTapped):
+            return .merge(.action(.oneStepTapped), .event(.step("two")))
         case let .event(.loaded(items)):
             state.isLoading = false
             state.items = items
@@ -97,7 +111,7 @@ struct EventNotesReducer: Reducer {
         case stored
     }
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case let .action(.add(text)):
             state.notes.append(text)
@@ -112,7 +126,7 @@ struct EventNotesReducer: Reducer {
     }
 }
 
-/// Declares no `Event`: every message it gets is an action, and its effects send nothing back.
+/// Declares no `Event`: every message it gets is an action.
 struct EventlessReducer: Reducer {
     struct State: Equatable, Sendable {
         var count = 0
@@ -121,11 +135,13 @@ struct EventlessReducer: Reducer {
     enum Action: Equatable, Sendable {
         case increment
         case pingTapped
+        case incrementTwiceTapped
+        case incrementLaterTapped
     }
 
     let pings: OSAllocatedUnfairLock<Int>
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.increment):
             state.count += 1
@@ -133,6 +149,12 @@ struct EventlessReducer: Reducer {
         case .action(.pingTapped):
             return .run { [pings] _ in
                 pings.withLock { $0 += 1 }
+            }
+        case .action(.incrementTwiceTapped):
+            return .merge(.increment, .increment)
+        case .action(.incrementLaterTapped):
+            return .run { send in
+                await send(.increment)
             }
         }
     }
@@ -205,6 +227,53 @@ struct EventTests {
         #expect(saved.withLock { $0 } == [[], ["one"]])
     }
 
+    // MARK: - Effects that send the reducer's own actions
+
+    @Test func `Effect can send one of the reducer's own actions`() async throws {
+        let store = Store(initial: EventItemsReducer.State(), reducer: EventItemsReducer())
+
+        store.send(.onAppear)
+        // The action the effect sent ran before `send` returned.
+        #expect(store.state.isLoading)
+
+        try await waitForStateChange(timeout: 5.0) { !store.state.isLoading }
+        #expect(store.state.items == ["a", "b"])
+    }
+
+    @Test func `Run effect can send one of the reducer's own actions`() async throws {
+        let store = Store(initial: EventItemsReducer.State(), reducer: EventItemsReducer())
+
+        store.send(.retryTapped)
+
+        try await waitForStateChange(timeout: 5.0) { store.state.items == ["a", "b"] }
+        #expect(!store.state.isLoading)
+    }
+
+    @Test func `Merged actions are delivered in order`() {
+        let store = Store(initial: EventItemsReducer.State(), reducer: EventItemsReducer())
+
+        store.send(.twoTapsTapped)
+
+        #expect(store.state.steps == ["one", "one"])
+    }
+
+    @Test func `Merge can mix actions and events`() {
+        let store = Store(initial: EventItemsReducer.State(), reducer: EventItemsReducer())
+
+        store.send(.tapThenStepTapped)
+
+        #expect(store.state.steps == ["one", "two"])
+    }
+
+    @Test func `Effect that sends an action equals one built from the wrapped action`() {
+        var state = EventItemsReducer.State()
+
+        let effect = EventItemsReducer().reduce(into: &state, .action(.onAppear))
+
+        #expect(effect == .send(.refreshTapped))
+        #expect(effect == .send(.action(.refreshTapped)))
+    }
+
     // MARK: - Another store
 
     @Test func `Reducer with events reaches another store through its actions`() {
@@ -244,6 +313,16 @@ struct EventTests {
         store.send(.increment)
 
         #expect(store.state.count == 2)
+    }
+
+    @Test func `Reducer without events can send its own actions from an effect`() async throws {
+        let store = Store(initial: EventlessReducer.State(), reducer: EventlessReducer(pings: .init(initialState: 0)))
+
+        store.send(.incrementTwiceTapped)
+        #expect(store.state.count == 2)
+
+        store.send(.incrementLaterTapped)
+        try await waitForStateChange(timeout: 5.0) { store.state.count == 3 }
     }
 
     @Test func `Effect of a reducer without events runs and sends nothing back`() async throws {

@@ -18,7 +18,7 @@ private struct DefaultsCounterReducer: Reducer {
 
     typealias Action = CounterAction
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         state.value += 1
         return .none
     }
@@ -35,7 +35,7 @@ private struct RenamedCounterReducer: Reducer {
 
     typealias Action = CounterAction
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         state.value += 1
         return .none
     }

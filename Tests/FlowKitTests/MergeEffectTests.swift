@@ -160,6 +160,7 @@ final class MergeTestReducer: Reducer {
 
     enum Action {
         case increment
+        case setMessage(String)
         case mergeEmpty
         case mergeSingleIncrement
         case mergeTwoIncrements
@@ -170,22 +171,14 @@ final class MergeTestReducer: Reducer {
         case conditionalMerge(shouldIncrement: Bool)
     }
 
-    /// What the merges deliver. `increment` and `mergeTwoIncrements` are also actions,
-    /// so a test can send them directly.
-    enum Event {
-        case increment
-        case setMessage(String)
-        case mergeTwoIncrements
-    }
-
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
-        case .action(.increment), .event(.increment):
+        case .action(.increment):
             state.count += 1
             state.actionLog.append("increment")
             return .none
 
-        case .event(.setMessage(let message)):
+        case .action(.setMessage(let message)):
             state.message = message
             state.actionLog.append("setMessage(\(message))")
             return .none
@@ -196,7 +189,7 @@ final class MergeTestReducer: Reducer {
         case .action(.mergeSingleIncrement):
             return .merge(.increment)
 
-        case .action(.mergeTwoIncrements), .event(.mergeTwoIncrements):
+        case .action(.mergeTwoIncrements):
             return .merge(.increment, .increment)
 
         case .action(.mergeThreeIncrements):

@@ -7,7 +7,7 @@ struct StoreValuesWithValuesTests {
         struct State: Equatable, Sendable { var count: Int = 0 }
         enum Action: Equatable, Sendable { case increment }
 
-        func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        func reduce(into state: inout State, _ message: Message) -> Effect {
             state.count += 1
             return .none
         }

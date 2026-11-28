@@ -14,7 +14,7 @@ struct StorageTests {
             case decrement
         }
 
-        func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        func reduce(into state: inout State, _ message: Message) -> Effect {
             switch message {
             case .action(.increment):
                 state.value += 1
@@ -136,7 +136,7 @@ struct StorageTests {
                 case decrement
             }
 
-            func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+            func reduce(into state: inout State, _ message: Message) -> Effect {
                 switch message {
                 case .action(.increment):
                     state.value += 1
@@ -175,7 +175,7 @@ struct StorageTests {
                 case decrement
             }
 
-            func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+            func reduce(into state: inout State, _ message: Message) -> Effect {
                 switch message {
                 case .action(.decrement):
                     if state.value > 0 {
@@ -240,7 +240,7 @@ private struct AsyncEffectReducer: Reducer {
         case delayedIncrement
     }
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
         switch message {
         case .action(.increment):
             state.value += 1

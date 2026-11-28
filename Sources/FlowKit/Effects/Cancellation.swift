@@ -1,4 +1,4 @@
-extension Effect {
+extension EffectOf {
     /// Marks this effect as cancellable by a unique identifier.
     ///
     /// Embeds the `id` into the `.run` operation as metadata. When the store handles
