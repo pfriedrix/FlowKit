@@ -76,6 +76,8 @@ public final class Store<R: Reducer> {
 
 `state` is read-only for callers; change it by sending an action.
 
+`send(_:)` takes the reducer's `Action` and nothing else. What a reducer's effects send back is delivered by the store itself — see [Events](#events).
+
 A second initializer, `init(reducer:default:persistence:)`, restores the state and saves it after every action — see [Persistence](#persistence).
 
 ## Reducer
@@ -84,15 +86,61 @@ A second initializer, `init(reducer:default:persistence:)`, restores the state a
 public protocol Reducer<State, Action>: Sendable {
     associatedtype State: Sendable
     associatedtype Action: Sendable
+    associatedtype Event: Sendable = Action
 
     @MainActor
-    func reduce(into state: inout State, action: Action) -> Effect<Action>
+    func reduce(into state: inout State, action: Action) -> Effect<Event>
+
+    @MainActor
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event>
 }
 ```
 
+Implement one of the two `reduce` methods; the other has a default implementation.
+
+A reducer with a single list of actions implements `reduce(into:action:)`, as in the [Quick start](#quick-start). Its effects send actions from that list, and so can any code that holds the store.
+
+### Events
+
+To keep what effects report apart from what callers may send, declare a second list, `Event`, and implement `reduce(into:_:)`:
+
+```swift
+struct ItemsReducer: Reducer {
+    struct State: Sendable { var items: [Item] = []; var isLoading = false }
+
+    enum Action: Sendable { case refreshTapped }     // what callers may send
+    enum Event: Sendable { case loaded([Item]) }     // what only this reducer's effects send
+
+    let api: ItemsAPI
+
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.refreshTapped):
+            state.isLoading = true
+            return .run { send in
+                await send(.loaded(try await api.items()))
+            }
+        case let .event(.loaded(items)):
+            state.isLoading = false
+            state.items = items
+            return .none
+        }
+    }
+}
+
+store.send(.refreshTapped)   // compiles
+store.send(.loaded([]))      // error: type 'ItemsReducer.Action' has no member 'loaded'
+```
+
+`Message` is `.action(Action)` or `.event(Event)`. The store builds it: `send(_:)` wraps an action, and whatever an effect sends arrives as an event. The compiler enforces both directions — a caller can't send an `Event`, and an effect can't send an `Action`. When two entry points do the same work, list them in one branch (`case .action(.refreshTapped), .action(.onAppear):`).
+
+`Message` is a typealias inside `Reducer` for `ReducerMessage<Action, Event>`. If your app has its own type named `Message`, that type wins inside the reducer; spell the parameter `Self.Message` there.
+
+A reducer with a nested type that happens to be named `Event` is read as declaring events. Rename the nested type if that isn't what you mean.
+
 ## Effect
 
-`Effect<Action>` is the only return type from a reducer. It carries one of:
+An `Effect` is the only return type from a reducer. What it sends back is the reducer's `Event`; for a reducer without `Event` that is its `Action`, so the examples below read the same either way. It carries one of:
 
 - `.none` — no side effect
 - `.send(Action)` — dispatch a follow-up action
@@ -110,7 +158,7 @@ case .fetchUser(let id):
     }
 ```
 
-Inside a `.run`, `send` is a `Send<Action>` you call as a function. Each call hops to MainActor and dispatches into this store. To dispatch into a *different* shared store, pass a key path:
+Inside a `.run`, `send` is a `Send` you call as a function. Each call hops to MainActor and dispatches into this store. To dispatch into a *different* shared store, pass a key path and one of that store's actions:
 
 ```swift
 return .run { send in
@@ -306,7 +354,7 @@ Getters capture the store strongly so SwiftUI never reads through a dangling ref
 
 ## Logging
 
-FlowKit logs every action and resolved state through `os.Logger` (subsystem `flow-kit`, category `store-events`). Configure verbosity and action formatting at process start:
+FlowKit logs every action, every event and each resolved state through `os.Logger` (subsystem `flow-kit`, category `store-events`). Configure verbosity and action formatting at process start:
 
 ```swift
 import os
@@ -332,6 +380,15 @@ try await waitForStateChange(timeout: 1) {
 ```
 
 It observes `@Observable` notifications and falls back to short polling, so it returns as soon as the predicate flips.
+
+A store has no public way to take an [event](#events). To test how a reducer handles one, apply it to the reducer directly:
+
+```swift
+var state = ItemsReducer.State(isLoading: true)
+let effect = ItemsReducer(api: .stub).reduce(into: &state, .event(.loaded([item])))
+
+#expect(state.items == [item])
+```
 
 For stores that persist their state, see [Testing a persistent store](#testing-a-persistent-store).
 
