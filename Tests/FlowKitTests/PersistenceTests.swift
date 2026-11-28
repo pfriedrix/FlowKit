@@ -14,7 +14,7 @@ private struct StoredCounterReducer: Reducer {
         case decrement
     }
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
+    func reduce(into state: inout State, _ message: Message) -> Effect<Self> {
         switch message {
         case .action(.increment):
             state.value += 1

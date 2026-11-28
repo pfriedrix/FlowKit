@@ -16,7 +16,7 @@ struct RenderingCounterReducer: Reducer {
         case reset
     }
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
+    func reduce(into state: inout State, _ message: Message) -> Effect<Self> {
         switch message {
         case .action(.increment):
             state.count += 1

@@ -117,7 +117,7 @@ final public class Store<R: Reducer> {
     }
 
     /// Resolves the message by applying it to the current state, and returns an effect.
-    func resolve(_ state: State, _ message: R.Message) -> Resolution<State, R.Message> {
+    func resolve(_ state: State, _ message: R.Message) -> Resolution<R> {
         var currentState = state
         let effect = reducer.reduce(into: &currentState, message)
         logger.info("\(name): resolve `\(payload(of: message))`: \(currentState)")
@@ -135,7 +135,7 @@ final public class Store<R: Reducer> {
     /// Handles the provided effect. `.send`/`.merge` deliver synchronously; `.run`
     /// spawns a detached Task via `runEffect`; `.cancel` looks up and cancels an
     /// entry in the registry.
-    private func handle(_ effect: Effect<R.Message>) {
+    private func handle(_ effect: Effect<R>) {
         switch effect.operation {
         case .none:
             return
@@ -177,13 +177,13 @@ final public class Store<R: Reducer> {
         cancelInFlight: Bool,
         priority: TaskPriority?,
         animation: Animation?,
-        operation: @escaping @Sendable (Send<R.Message>) async -> Void
+        operation: @escaping @Sendable (Send<R>) async -> Void
     ) {
         if let id, cancelInFlight { cancel(id: id) }
 
         let key = UUID()
 
-        let send = Send<R.Message> { [weak self] message in
+        let send = Send<R> { [weak self] message in
             guard let self else { return }
             await MainActor.run {
                 // `Send` checks for cancellation before the hop. Check again after it:

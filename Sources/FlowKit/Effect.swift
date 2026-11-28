@@ -8,13 +8,13 @@ import SwiftUI
 /// to be sent back as part of a state change, commonly used with reducers to
 /// handle asynchronous tasks or side effects.
 ///
-/// A reducer returns `Effect<Message>`, so what its effects send back is one of its
-/// own actions or one of its own events. Write the action or the event itself:
-/// `.send(.loaded(items))`, `await send(.refreshTapped)`.
+/// An effect belongs to one reducer, and what it sends back is one of that reducer's
+/// own actions or one of its events: `.send(.loaded(items))`, `await send(.refreshTapped)`.
+/// A reducer returns `Effect<Self>`.
 ///
 /// - Parameters:
-///   - Message: The type the effect sends back to its own reducer: the reducer's `Message`.
-public struct Effect<Message: Sendable> {
+///   - R: The reducer the effect belongs to.
+public struct Effect<R: Reducer> {
     /// An enumeration describing the types of operations an `Effect` can perform.
     ///
     /// - `none`: Represents the absence of an effect.
@@ -26,13 +26,13 @@ public struct Effect<Message: Sendable> {
     /// - `cancel`: Cancels any in-flight cancellable task associated with the given id.
     enum Operation {
         case none
-        case send(Message)
-        case merge([Message])
+        case send(R.Message)
+        case merge([R.Message])
         case run(
             priority: TaskPriority?,
             cancellationId: AnyHashable?,
             cancelInFlight: Bool,
-            operation: @Sendable (_ send: Send<Message>) async -> Void
+            operation: @Sendable (_ send: Send<R>) async -> Void
         )
         case cancel(AnyHashable)
     }
@@ -57,7 +57,7 @@ extension Effect {
     public static var none: Self {
         return Self(operation: .none)
     }
-
+    
     /// Creates an asynchronous effect that can send multiple messages during its execution.
     ///
     /// - Parameters:
@@ -67,8 +67,8 @@ extension Effect {
     /// - Returns: An `Effect` that runs the specified operation.
     public static func run(
         priority: TaskPriority? = nil,
-        operation: @escaping @Sendable (_ send: Send<Message>) async throws -> Void,
-        catch handler: (@Sendable (_ error: any Error, _ send: Send<Message>) async -> Void)? = nil
+        operation: @escaping @Sendable (_ send: Send<R>) async throws -> Void,
+        catch handler: (@Sendable (_ error: any Error, _ send: Send<R>) async -> Void)? = nil
     ) -> Self {
         Self(operation: .run(priority: priority, cancellationId: nil, cancelInFlight: false, operation: { send in
             do {
@@ -88,67 +88,67 @@ extension Effect {
         }))
     }
 
-    /// Creates an effect that immediately sends a message.
-    ///
-    /// In a reducer, prefer passing the action or the event itself; this form takes
-    /// it already wrapped, as `.action(...)` or `.event(...)`.
-    ///
-    /// - Parameter message: The message to be sent.
-    /// - Returns: An `Effect` that delivers the specified message.
-    public static func send(_ message: Message) -> Self {
-        Self(operation: .send(message))
-    }
-
-    /// Creates an effect that sends multiple messages sequentially.
-    ///
-    /// In a reducer, prefer passing the actions or the events themselves. Use this
-    /// form to mix the two: `.merge(.action(.reload), .event(.finished))`.
-    ///
-    /// - Parameter messages: The messages to be sent in order.
-    /// - Returns: An `Effect` that delivers the specified messages.
-    public static func merge(_ messages: Message...) -> Self {
-        merge(messages)
-    }
-
-    private static func merge(_ messages: [Message]) -> Self {
-        guard !messages.isEmpty else { return .none }
-        return Self(operation: .merge(messages))
-    }
-}
-
-// MARK: - Sending a reducer's actions and events
-
-extension Effect {
     /// Creates an effect that immediately sends one of the reducer's own actions.
     ///
     /// - Parameter action: The action to be sent.
     /// - Returns: An `Effect` that delivers the specified action.
-    public static func send<Action, Event>(_ action: Action) -> Self where Message == ReducerMessage<Action, Event> {
+    public static func send(_ action: R.Action) -> Self {
         Self(operation: .send(.action(action)))
     }
 
-    /// Creates an effect that immediately sends one of the reducer's own events.
+    /// Creates an effect that immediately sends one of the reducer's events.
     ///
     /// - Parameter event: The event to be sent.
     /// - Returns: An `Effect` that delivers the specified event.
-    public static func send<Action, Event>(_ event: Event) -> Self where Message == ReducerMessage<Action, Event> {
+    public static func send(_ event: R.Event) -> Self {
         Self(operation: .send(.event(event)))
+    }
+
+    /// Creates an effect that immediately sends a message that is already wrapped,
+    /// as `.action(...)` or `.event(...)`.
+    ///
+    /// Use it when an action and an event share a case name, so the bare name is ambiguous.
+    ///
+    /// - Parameter message: The message to be sent.
+    /// - Returns: An `Effect` that delivers the specified message.
+    public static func send(_ message: R.Message) -> Self {
+        Self(operation: .send(message))
     }
 
     /// Creates an effect that sends several of the reducer's own actions sequentially.
     ///
-    /// - Parameter actions: The actions to be sent in order.
+    /// - Parameters:
+    ///   - first: The first action to be sent.
+    ///   - rest: The actions to be sent after it, in order.
     /// - Returns: An `Effect` that delivers the specified actions.
-    public static func merge<Action, Event>(_ actions: Action...) -> Self where Message == ReducerMessage<Action, Event> {
-        merge(actions.map { .action($0) })
+    public static func merge(_ first: R.Action, _ rest: R.Action...) -> Self {
+        merge(([first] + rest).map { .action($0) })
     }
 
-    /// Creates an effect that sends several of the reducer's own events sequentially.
+    /// Creates an effect that sends several of the reducer's events sequentially.
     ///
-    /// - Parameter events: The events to be sent in order.
+    /// - Parameters:
+    ///   - first: The first event to be sent.
+    ///   - rest: The events to be sent after it, in order.
     /// - Returns: An `Effect` that delivers the specified events.
-    public static func merge<Action, Event>(_ events: Event...) -> Self where Message == ReducerMessage<Action, Event> {
-        merge(events.map { .event($0) })
+    public static func merge(_ first: R.Event, _ rest: R.Event...) -> Self {
+        merge(([first] + rest).map { .event($0) })
+    }
+
+    /// Creates an effect that sends several wrapped messages sequentially.
+    ///
+    /// Use it to mix actions and events: `.merge(.action(.reload), .event(.finished))`.
+    /// With no messages it is `.none`.
+    ///
+    /// - Parameter messages: The messages to be sent in order.
+    /// - Returns: An `Effect` that delivers the specified messages.
+    public static func merge(_ messages: R.Message...) -> Self {
+        merge(messages)
+    }
+
+    private static func merge(_ messages: [R.Message]) -> Self {
+        guard !messages.isEmpty else { return .none }
+        return Self(operation: .merge(messages))
     }
 }
 
@@ -160,8 +160,8 @@ extension Effect {
     }
 }
 
-extension Effect: Equatable where Message: Equatable {
-    /// Structural equality for effects whose messages are `Equatable`.
+extension Effect: Equatable where R.Action: Equatable, R.Event: Equatable {
+    /// Structural equality for effects whose actions and events are `Equatable`.
     ///
     /// `.run` effects compare by `TaskPriority`, `cancellationId`, and
     /// `cancelInFlight` — the closure itself is treated as opaque, since
@@ -191,37 +191,37 @@ extension Effect: Equatable where Message: Equatable {
 /// onto MainActor for delivery and resumes them on return. No internal Task spawning.
 ///
 /// - Parameters:
-///   - Message: The type to send back to the effect's own reducer: the reducer's `Message`.
-public struct Send<Message>: Sendable {
-    let send: @Sendable (Message) async -> Void
+///   - R: The reducer the effect belongs to.
+public struct Send<R: Reducer>: Sendable {
+    let send: @Sendable (R.Message) async -> Void
 
-    public init(send: @escaping @Sendable (Message) async -> Void) {
+    public init(send: @escaping @Sendable (R.Message) async -> Void) {
         self.send = send
     }
 
-    /// Delivers a message on MainActor, unless the surrounding task is cancelled.
-    ///
-    /// In a reducer, prefer passing the action or the event itself; this form takes
-    /// it already wrapped, as `.action(...)` or `.event(...)`.
-    public func callAsFunction(_ message: Message) async {
-        guard !Task.isCancelled else { return }
-        await self.send(message)
-    }
-
     /// Delivers one of the reducer's own actions on MainActor, unless the surrounding task is cancelled.
-    public func callAsFunction<Action, Event>(_ action: Action) async where Message == ReducerMessage<Action, Event> {
+    public func callAsFunction(_ action: R.Action) async {
         guard !Task.isCancelled else { return }
         await self.send(.action(action))
     }
 
-    /// Delivers one of the reducer's own events on MainActor, unless the surrounding task is cancelled.
-    public func callAsFunction<Action, Event>(_ event: Event) async where Message == ReducerMessage<Action, Event> {
+    /// Delivers one of the reducer's events on MainActor, unless the surrounding task is cancelled.
+    public func callAsFunction(_ event: R.Event) async {
         guard !Task.isCancelled else { return }
         await self.send(.event(event))
     }
 
+    /// Delivers a message that is already wrapped, as `.action(...)` or `.event(...)`,
+    /// unless the surrounding task is cancelled.
+    ///
+    /// Use it when an action and an event share a case name, so the bare name is ambiguous.
+    public func callAsFunction(_ message: R.Message) async {
+        guard !Task.isCancelled else { return }
+        await self.send(message)
+    }
+
     /// Dispatches an action to a shared store referenced by `keyPath` in `StoreValues`.
-    public func callAsFunction<R: Reducer, S: Store<R>>(
+    public func callAsFunction<Other: Reducer, S: Store<Other>>(
         _ keyPath: sending KeyPath<StoreValues, S>,
         action: S.Action
     ) async {

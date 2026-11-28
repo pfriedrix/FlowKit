@@ -39,7 +39,7 @@ struct EventItemsReducer: Reducer {
 
     struct LoadError: Error {}
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
+    func reduce(into state: inout State, _ message: Message) -> Effect<Self> {
         switch message {
         case .action(.refreshTapped):
             state.isLoading = true
@@ -111,7 +111,7 @@ struct EventNotesReducer: Reducer {
         case stored
     }
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
+    func reduce(into state: inout State, _ message: Message) -> Effect<Self> {
         switch message {
         case let .action(.add(text)):
             state.notes.append(text)
@@ -141,7 +141,7 @@ struct EventlessReducer: Reducer {
 
     let pings: OSAllocatedUnfairLock<Int>
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
+    func reduce(into state: inout State, _ message: Message) -> Effect<Self> {
         switch message {
         case .action(.increment):
             state.count += 1

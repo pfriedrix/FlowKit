@@ -10,20 +10,19 @@
 /// the predictability of state changes while enabling complex asynchronous workflows.
 ///
 /// - Parameters:
-///   - State: The type representing the application state being managed.
-///   - Message: The type the resulting effect sends back: the reducer's `Message`.
-struct Resolution<State: Sendable, Message: Sendable> {
+///   - R: The reducer that produced the state and the effect.
+struct Resolution<R: Reducer> {
     
     /// The updated state after the action has been applied.
     ///
     /// This represents the new state that should replace the current state in the store.
     /// The state is computed by the reducer based on the previous state and the dispatched action.
-    let state: State
+    let state: R.State
     
     /// The effect that should be executed as a result of the state change.
     ///
     /// Effects represent side effects such as network requests, database operations,
     /// or further messages that should be delivered. The effect is handled separately
     /// from the state update to maintain the purity of the reduction process.
-    let effect: Effect<Message>
+    let effect: Effect<R>
 }

@@ -13,7 +13,7 @@ struct BindingCapturePolicyTests {
             case set(Int)
         }
 
-        func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
+        func reduce(into state: inout State, _ message: Message) -> Effect<Self> {
             switch message {
             case .action(.set(let value)):
                 state.count = value

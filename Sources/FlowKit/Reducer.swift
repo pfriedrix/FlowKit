@@ -30,7 +30,7 @@ extension ReducerMessage: Equatable where Action: Equatable, Event: Equatable {}
 /// ```swift
 /// enum Action { case increment, decrement }
 ///
-/// func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
+/// func reduce(into state: inout State, _ message: Message) -> Effect<Self> {
 ///     switch message {
 ///     case .action(.increment):
 ///         state.count += 1
@@ -49,7 +49,7 @@ extension ReducerMessage: Equatable where Action: Equatable, Event: Equatable {}
 /// enum Action { case refreshTapped }
 /// enum Event { case loaded([Item]) }
 ///
-/// func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
+/// func reduce(into state: inout State, _ message: Message) -> Effect<Self> {
 ///     switch message {
 ///     case .action(.refreshTapped):
 ///         state.isLoading = true
@@ -92,7 +92,7 @@ public protocol Reducer<State, Action>: Sendable {
     ///   - message: The action or the event to apply to the state.
     /// - Returns: An effect that may trigger further state updates.
     @MainActor
-    func reduce(into state: inout State, _ message: Message) -> Effect<Message>
+    func reduce(into state: inout State, _ message: Message) -> Effect<Self>
 }
 
 extension Reducer {

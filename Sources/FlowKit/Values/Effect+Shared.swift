@@ -12,7 +12,7 @@ extension Effect {
     ///   - action: The action to be sent to the store.
     /// - Returns: An `Effect` that performs no additional work (`.none`).
     @MainActor
-    public static func send<R: Reducer, S: Store<R>>(_ keyPath: KeyPath<StoreValues, S>, action: S.Action) -> Self {
+    public static func send<Other: Reducer, S: Store<Other>>(_ keyPath: KeyPath<StoreValues, S>, action: S.Action) -> Self {
         StoreValues.current(keyPath).send(action)
         return .none
     }

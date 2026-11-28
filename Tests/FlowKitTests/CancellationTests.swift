@@ -23,7 +23,7 @@ final class CancellableReducer: Reducer {
         self.taskId = taskId
     }
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
+    func reduce(into state: inout State, _ message: Message) -> Effect<CancellableReducer> {
         switch message {
         case .action(.startCancellableTask):
             state.data = "Task Started"
@@ -64,7 +64,7 @@ final class RaceConditionTestReducer: Reducer {
         case taskCancelled
     }
 
-    func reduce(into state: inout State, _ message: Message) -> Effect<Message> {
+    func reduce(into state: inout State, _ message: Message) -> Effect<RaceConditionTestReducer> {
         switch message {
         case .action(.startRaceConditionTask):
             state.taskStarted = true
