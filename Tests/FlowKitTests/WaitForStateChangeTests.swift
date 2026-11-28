@@ -8,7 +8,7 @@ struct WaitForStateChangeTests {
         struct State: Equatable, Sendable { var count: Int = 0 }
         enum Action: Equatable, Sendable { case bump }
 
-        func reduce(into state: inout State, action: Action) -> Effect<Action> {
+        func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
             state.count += 1
             return .none
         }

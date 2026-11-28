@@ -1,18 +1,18 @@
 public import SwiftUI
 
 extension Effect {
-    /// Applies a SwiftUI animation to all actions sent by this effect.
+    /// Applies a SwiftUI animation to all events sent by this effect.
     ///
     /// Passing `nil` explicitly clears any animation previously attached to the
     /// effect — useful when composing effects that inherit an animation you
     /// want to drop for this branch.
     ///
     /// ```swift
-    /// case .buttonTapped:
+    /// case .action(.buttonTapped):
     ///   return .send(.showSuccess)
     ///     .animation(.spring())
     ///
-    /// case .silentRefresh:
+    /// case .action(.silentRefresh):
     ///   return inheritedEffect.animation(nil) // drop inherited animation
     /// ```
     ///

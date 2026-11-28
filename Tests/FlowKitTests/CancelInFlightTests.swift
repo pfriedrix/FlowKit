@@ -9,21 +9,24 @@ struct CancelInFlightReducer: Reducer {
 
     enum Action: Equatable {
         case startTask(String)
+    }
+
+    enum Event: Equatable {
         case completed(String)
     }
 
     let cancelInFlight: Bool
 
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .startTask(let value):
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.startTask(let value)):
             return .run { send in
                 try await Task.sleep(nanoseconds: 200_000_000)
                 await send(.completed(value))
             } catch: { _, _ in }
             .cancellable(id: "task", cancelInFlight: cancelInFlight)
 
-        case .completed(let value):
+        case .event(.completed(let value)):
             state.completionCount += 1
             state.lastValue = value
             return .none

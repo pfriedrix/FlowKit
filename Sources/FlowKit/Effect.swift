@@ -4,31 +4,32 @@ import SwiftUI
 
 /// A type that represents an effect which can trigger a side effect in a state management system.
 ///
-/// `Effect` encapsulates a state-dependent operation, allowing optional actions
-/// to be dispatched as part of a state change, commonly used with reducers to
+/// `Effect` encapsulates a state-dependent operation, allowing optional events
+/// to be sent back as part of a state change, commonly used with reducers to
 /// handle asynchronous tasks or side effects.
 ///
 /// - Parameters:
-///   - Action: The type of action the effect can dispatch.
-public struct Effect<Action: Sendable> {
+///   - Event: The type the effect sends back to its own reducer: the reducer's `Event`.
+///     A reducer that declares no `Event` returns effects that send nothing back.
+public struct Effect<Event: Sendable> {
     /// An enumeration describing the types of operations an `Effect` can perform.
     ///
     /// - `none`: Represents the absence of an effect.
-    /// - `send`: Directly sends an action.
-    /// - `merge`: Sends multiple actions sequentially.
+    /// - `send`: Directly sends an event.
+    /// - `merge`: Sends multiple events sequentially.
     /// - `run`: Executes an asynchronous task. When `cancellationId` is non-nil the
     ///   task is registered in the store's MainActor-isolated task registry and can
     ///   later be cancelled via `.cancel(id:)`.
     /// - `cancel`: Cancels any in-flight cancellable task associated with the given id.
     enum Operation {
         case none
-        case send(Action)
-        case merge([Action])
+        case send(Event)
+        case merge([Event])
         case run(
             priority: TaskPriority?,
             cancellationId: AnyHashable?,
             cancelInFlight: Bool,
-            operation: @Sendable (_ send: Send<Action>) async -> Void
+            operation: @Sendable (_ send: Send<Event>) async -> Void
         )
         case cancel(AnyHashable)
     }
@@ -54,7 +55,7 @@ extension Effect {
         return Self(operation: .none)
     }
     
-    /// Creates an asynchronous effect that can trigger multiple actions during its execution.
+    /// Creates an asynchronous effect that can send multiple events during its execution.
     ///
     /// - Parameters:
     ///   - priority: The priority for the asynchronous task. Default is `nil`.
@@ -63,8 +64,8 @@ extension Effect {
     /// - Returns: An `Effect` that runs the specified operation.
     public static func run(
         priority: TaskPriority? = nil,
-        operation: @escaping @Sendable (_ send: Send<Action>) async throws -> Void,
-        catch handler: (@Sendable (_ error: any Error, _ send: Send<Action>) async -> Void)? = nil
+        operation: @escaping @Sendable (_ send: Send<Event>) async throws -> Void,
+        catch handler: (@Sendable (_ error: any Error, _ send: Send<Event>) async -> Void)? = nil
     ) -> Self {
         Self(operation: .run(priority: priority, cancellationId: nil, cancelInFlight: false, operation: { send in
             do {
@@ -84,21 +85,21 @@ extension Effect {
         }))
     }
     
-    /// Creates an effect that immediately sends an action.
+    /// Creates an effect that immediately sends an event.
     ///
-    /// - Parameter action: The action to be sent.
-    /// - Returns: An `Effect` that dispatches the specified action.
-    public static func send(_ action: Action) -> Self {
-        Self(operation: .send(action))
+    /// - Parameter event: The event to be sent.
+    /// - Returns: An `Effect` that delivers the specified event.
+    public static func send(_ event: Event) -> Self {
+        Self(operation: .send(event))
     }
     
-    /// Creates an effect that sends multiple actions sequentially.
+    /// Creates an effect that sends multiple events sequentially.
     ///
-    /// - Parameter actions: The actions to be sent in order.
-    /// - Returns: An `Effect` that dispatches the specified actions.
-    public static func merge(_ actions: Action...) -> Self {
-        guard !actions.isEmpty else { return .none }
-        return Self(operation: .merge(actions))
+    /// - Parameter events: The events to be sent in order.
+    /// - Returns: An `Effect` that delivers the specified events.
+    public static func merge(_ events: Event...) -> Self {
+        guard !events.isEmpty else { return .none }
+        return Self(operation: .merge(events))
     }
 }
 
@@ -110,8 +111,8 @@ extension Effect {
     }
 }
 
-extension Effect: Equatable where Action: Equatable {
-    /// Structural equality for effects whose actions are `Equatable`.
+extension Effect: Equatable where Event: Equatable {
+    /// Structural equality for effects whose events are `Equatable`.
     ///
     /// `.run` effects compare by `TaskPriority`, `cancellationId`, and
     /// `cancelInFlight` — the closure itself is treated as opaque, since
@@ -134,25 +135,25 @@ extension Effect: Equatable where Action: Equatable {
     }
 }
 
-/// A type that sends actions, commonly used within async effects.
+/// A type that sends events, commonly used within async effects.
 ///
-/// Used inside `.run` effect bodies to dispatch actions back to the store.
-/// Call sites `await send(.action)` — the await hops the caller onto MainActor
-/// for dispatch and resumes them on return. No internal Task spawning.
+/// Used inside `.run` effect bodies to send events back to the store.
+/// Call sites `await send(.event)` — the await hops the caller onto MainActor
+/// for delivery and resumes them on return. No internal Task spawning.
 ///
 /// - Parameters:
-///   - Action: The type of action to send.
-public struct Send<Action>: Sendable {
-    let send: @Sendable (Action) async -> Void
+///   - Event: The type to send back to the effect's own reducer: the reducer's `Event`.
+public struct Send<Event>: Sendable {
+    let send: @Sendable (Event) async -> Void
 
-    public init(send: @escaping @Sendable (Action) async -> Void) {
+    public init(send: @escaping @Sendable (Event) async -> Void) {
         self.send = send
     }
 
-    /// Dispatches an action on MainActor, unless the surrounding task is cancelled.
-    public func callAsFunction(_ action: Action) async {
+    /// Delivers an event on MainActor, unless the surrounding task is cancelled.
+    public func callAsFunction(_ event: Event) async {
         guard !Task.isCancelled else { return }
-        await self.send(action)
+        await self.send(event)
     }
 
     /// Dispatches an action to a shared store referenced by `keyPath` in `StoreValues`.

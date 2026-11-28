@@ -20,22 +20,28 @@ struct ReducerSyncTests {
             case reset
         }
 
-        func reduce(into state: inout State, action: Action) -> Effect<Action> {
-            switch action {
-            case .increment:
+        /// `increment` and `setMessage` are also what this reducer's effects send back.
+        enum Event: Equatable, Sendable {
+            case increment
+            case setMessage(String)
+        }
+
+        func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+            switch message {
+            case .action(.increment), .event(.increment):
                 state.count += 1
                 return .none
-            case .decrement:
+            case .action(.decrement):
                 state.count -= 1
                 return .none
-            case .setMessage(let text):
+            case .action(.setMessage(let text)), .event(.setMessage(let text)):
                 state.message = text
                 return .none
-            case .start:
+            case .action(.start):
                 return .run { send in
                     await send(.increment)
                 }
-            case .reset:
+            case .action(.reset):
                 state.count = 0
                 return .merge(.setMessage(""))
             }
@@ -44,28 +50,28 @@ struct ReducerSyncTests {
 
     @Test func `Increment mutates state`() {
         var state = CounterReducer.State()
-        let effect = CounterReducer().reduce(into: &state, action: .increment)
+        let effect = CounterReducer().reduce(into: &state, .action(.increment))
         #expect(state.count == 1)
         #expect(effect == .none)
     }
 
     @Test func `Decrement mutates state`() {
         var state = CounterReducer.State(count: 5, message: "")
-        let effect = CounterReducer().reduce(into: &state, action: .decrement)
+        let effect = CounterReducer().reduce(into: &state, .action(.decrement))
         #expect(state.count == 4)
         #expect(effect.isNone)
     }
 
     @Test func `Set message mutates state`() {
         var state = CounterReducer.State()
-        let effect = CounterReducer().reduce(into: &state, action: .setMessage("hi"))
+        let effect = CounterReducer().reduce(into: &state, .action(.setMessage("hi")))
         #expect(state.message == "hi")
         #expect(effect == .none)
     }
 
     @Test func `Start returns run effect`() {
         var state = CounterReducer.State()
-        let effect = CounterReducer().reduce(into: &state, action: .start)
+        let effect = CounterReducer().reduce(into: &state, .action(.start))
         #expect(!effect.isNone)
         #expect(state == CounterReducer.State())
         #expect(effect != .none)
@@ -73,7 +79,7 @@ struct ReducerSyncTests {
 
     @Test func `Reset returns merge effect`() {
         var state = CounterReducer.State(count: 10, message: "stale")
-        let effect = CounterReducer().reduce(into: &state, action: .reset)
+        let effect = CounterReducer().reduce(into: &state, .action(.reset))
         #expect(state.count == 0)
         #expect(effect == .merge(.setMessage("")))
     }

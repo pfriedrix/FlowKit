@@ -247,18 +247,18 @@ final class TestReducer: Reducer {
         case incrementAndSetMessage(String)
     }
     
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .increment:
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.increment):
             state.count += 1
             return .none
-        case .num:
+        case .action(.num):
             state.num += 1
             return .none
-        case .setMessage(let newMessage):
+        case .action(.setMessage(let newMessage)):
             state.message = newMessage
             return .none
-        case .incrementAndSetMessage(let newMessage):
+        case .action(.incrementAndSetMessage(let newMessage)):
             state.count += 1
             state.message = newMessage
             return .none
@@ -273,15 +273,18 @@ final class RecursiveReducer: Reducer {
     
     enum Action {
         case triggerRecursion
+    }
+
+    enum Event {
         case increment
     }
     
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .triggerRecursion:
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.triggerRecursion):
             state.value += 1
             return .send(.increment)
-        case .increment:
+        case .event(.increment):
             state.value += 1
             return .none
         }
@@ -297,9 +300,9 @@ final class RollbackReducer: Reducer {
         case incrementWithCondition(shouldRollback: Bool)
     }
     
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .incrementWithCondition(let shouldRollback):
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.incrementWithCondition(let shouldRollback)):
             state.count += 1
             if shouldRollback {
                 state.count -= 1
@@ -319,9 +322,9 @@ final class ComplexReducer: Reducer {
         case complexMutation(String, Int)
     }
     
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .complexMutation(let newString, let newInt):
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.complexMutation(let newString, let newInt)):
             state.someStateProperty = newString
             state.anotherStateProperty = newInt
             return .none

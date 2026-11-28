@@ -9,22 +9,25 @@ final class AsyncTaskReducer: Reducer {
     enum Action {
         case startShortTask
         case startLongTask
+    }
+
+    enum Event {
         case taskCompleted
     }
 
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .startShortTask:
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.startShortTask):
             return .run { send in
                 try await Task.sleep(nanoseconds: 50_000_000) // 50ms
                 await send(.taskCompleted)
             } catch: { _, _ in }
-        case .startLongTask:
+        case .action(.startLongTask):
             return .run { send in
                 try await Task.sleep(nanoseconds: 2_000_000_000) // 2s
                 await send(.taskCompleted)
             } catch: { _, _ in }
-        case .taskCompleted:
+        case .event(.taskCompleted):
             state.completedCount += 1
             return .none
         }

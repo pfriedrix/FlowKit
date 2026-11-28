@@ -11,6 +11,9 @@ final class CancellableReducer: Reducer {
     enum Action {
         case startCancellableTask
         case cancelTask
+    }
+
+    enum Event {
         case completeTask
     }
 
@@ -20,9 +23,9 @@ final class CancellableReducer: Reducer {
         self.taskId = taskId
     }
 
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .startCancellableTask:
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.startCancellableTask):
             state.data = "Task Started"
             return .run { send in
                 // Simulated async operation
@@ -34,10 +37,10 @@ final class CancellableReducer: Reducer {
             }
             .cancellable(id: taskId, cancelInFlight: true)
 
-        case .cancelTask:
+        case .action(.cancelTask):
             return .cancel(id: taskId)
 
-        case .completeTask:
+        case .event(.completeTask):
             state.data = "Task Completed"
             return .none
         }
@@ -54,13 +57,16 @@ final class RaceConditionTestReducer: Reducer {
     enum Action {
         case startRaceConditionTask
         case cancelRaceConditionTask
+    }
+
+    enum Event {
         case taskExecuted
         case taskCancelled
     }
 
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .startRaceConditionTask:
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .action(.startRaceConditionTask):
             state.taskStarted = true
             return .run { send in
                 // Simulate some work that could be interrupted
@@ -78,14 +84,14 @@ final class RaceConditionTestReducer: Reducer {
             }
             .cancellable(id: "raceConditionTask", cancelInFlight: true)
             
-        case .cancelRaceConditionTask:
+        case .action(.cancelRaceConditionTask):
             return .cancel(id: "raceConditionTask")
             
-        case .taskExecuted:
+        case .event(.taskExecuted):
             state.executionCount += 1
             return .none
             
-        case .taskCancelled:
+        case .event(.taskCancelled):
             state.wasCancelled = true
             return .none
         }

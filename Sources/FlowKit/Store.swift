@@ -9,12 +9,16 @@ import SwiftUI
 /// actions, which are handled by the associated reducer. The reducer updates the state
 /// based on the action, and the store publishes the new state to any observing views or objects.
 ///
+/// Code that holds the store sends the reducer's `Action` through `send(_:)`. What the
+/// reducer's own effects send is its `Event`, which the store delivers itself and offers
+/// no public way to send. A reducer that declares no `Event` has effects that send nothing back.
+///
 /// This class also handles asynchronous state updates and supports side effects through the
 /// reducer's `Effect` mechanism.
 ///
 /// All mutation is MainActor-isolated: state, the reducer, and the effect registry live on
-/// MainActor. Only the user's `async` effect body runs off-actor; follow-up actions hop
-/// back via `Send` for dispatch.
+/// MainActor. Only the user's `async` effect body runs off-actor; the events it sends hop
+/// back via `Send` for delivery.
 ///
 /// - Parameters:
 ///   - R: The type of the reducer, which conforms to the `Reducer` protocol and defines
@@ -82,52 +86,71 @@ final public class Store<R: Reducer> {
     /// Sends an action to the store, triggering a state update.
     ///
     /// This method processes the action through the reducer, applies any state updates,
-    /// and triggers associated effects, which may include additional actions or asynchronous operations.
+    /// and triggers associated effects, which may include further events or asynchronous operations.
     ///
     /// - Parameter action: The action to send to the reducer for processing.
     public func send(_ action: Action) {
         logger.action("\(name).\(action)")
-        dispatch(state, action)
+        dispatch(state, .action(action))
     }
 
-    /// Handles the dispatching of actions and state updates.
+    /// Delivers an event sent by one of this store's own effects.
+    ///
+    /// Internal on purpose: an event reports what an effect did, so only the store
+    /// may deliver it. Code outside the store sends actions through `send(_:)`.
+    ///
+    /// - Parameter event: The event to hand to the reducer for processing.
+    func receive(_ event: R.Event) {
+        logger.action("\(name).\(event)")
+        dispatch(state, .event(event))
+    }
+
+    /// Handles the dispatching of a message and the state update that follows.
     ///
     /// Invokes the reducer, commits the new state, fires the save hook, and handles the effect.
-    private func dispatch(_ state: State, _ action: Action) {
-        let result = resolve(state, action)
+    private func dispatch(_ state: State, _ message: R.Message) {
+        let result = resolve(state, message)
         self.state = result.state
         willSave?(result.state)
         handle(result.effect)
     }
 
-    /// Resolves the action by applying it to the current state, and returns an effect.
-    func resolve(_ state: State, _ action: Action) -> Resolution<State, Action> {
+    /// Resolves the message by applying it to the current state, and returns an effect.
+    func resolve(_ state: State, _ message: R.Message) -> Resolution<State, R.Event> {
         var currentState = state
-        let effect = reducer.reduce(into: &currentState, action: action)
-        logger.info("\(name): resolve `\(action)`: \(currentState)")
+        let effect = reducer.reduce(into: &currentState, message)
+        logger.info("\(name): resolve `\(payload(of: message))`: \(currentState)")
         return Resolution(state: currentState, effect: effect)
     }
 
-    /// Handles the provided effect. `.send`/`.merge` dispatch synchronously; `.run`
+    /// The action or event a message carries, for logging.
+    private func payload(of message: R.Message) -> Any {
+        switch message {
+        case let .action(action): action
+        case let .event(event): event
+        }
+    }
+
+    /// Handles the provided effect. `.send`/`.merge` deliver synchronously; `.run`
     /// spawns a detached Task via `runEffect`; `.cancel` looks up and cancels an
     /// entry in the registry.
-    private func handle(_ effect: Effect<Action>) {
+    private func handle(_ effect: Effect<R.Event>) {
         switch effect.operation {
         case .none:
             return
-        case let .send(action):
+        case let .send(event):
             if let animation = effect.animation {
-                withAnimation(animation) { send(action) }
+                withAnimation(animation) { receive(event) }
             } else {
-                send(action)
+                receive(event)
             }
-        case let .merge(actions):
+        case let .merge(events):
             if let animation = effect.animation {
                 withAnimation(animation) {
-                    for action in actions { send(action) }
+                    for event in events { receive(event) }
                 }
             } else {
-                for action in actions { send(action) }
+                for event in events { receive(event) }
             }
         case let .run(priority, cancellationId, cancelInFlight, operation):
             runEffect(
@@ -153,13 +176,13 @@ final public class Store<R: Reducer> {
         cancelInFlight: Bool,
         priority: TaskPriority?,
         animation: Animation?,
-        operation: @escaping @Sendable (Send<Action>) async -> Void
+        operation: @escaping @Sendable (Send<R.Event>) async -> Void
     ) {
         if let id, cancelInFlight { cancel(id: id) }
 
         let key = UUID()
 
-        let send = Send<Action> { [weak self] action in
+        let send = Send<R.Event> { [weak self] event in
             guard let self else { return }
             await MainActor.run {
                 // `Send` checks for cancellation before the hop. Check again after it:
@@ -167,9 +190,9 @@ final public class Store<R: Reducer> {
                 // while its send was waiting for MainActor.
                 guard !Task.isCancelled else { return }
                 if let animation {
-                    withAnimation(animation) { self.send(action) }
+                    withAnimation(animation) { self.receive(event) }
                 } else {
-                    self.send(action)
+                    self.receive(event)
                 }
             }
         }

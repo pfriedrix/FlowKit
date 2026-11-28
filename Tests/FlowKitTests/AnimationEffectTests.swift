@@ -9,34 +9,37 @@ struct AnimationReducer: Reducer {
     }
 
     enum Action: Equatable {
-        case increment
-        case setMessage(String)
         case animatedIncrement
         case animatedMerge
         case animatedRun
         case animatedNilAnimation
     }
 
-    func reduce(into state: inout State, action: Action) -> Effect<Action> {
-        switch action {
-        case .increment:
+    enum Event: Equatable {
+        case increment
+        case setMessage(String)
+    }
+
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
+        switch message {
+        case .event(.increment):
             state.count += 1
             return .none
-        case .setMessage(let msg):
+        case .event(.setMessage(let msg)):
             state.message = msg
             return .none
-        case .animatedIncrement:
+        case .action(.animatedIncrement):
             return .send(.increment)
                 .animation(.easeIn)
-        case .animatedMerge:
+        case .action(.animatedMerge):
             return .merge(.increment, .increment, .setMessage("animated"))
                 .animation(.easeInOut)
-        case .animatedRun:
+        case .action(.animatedRun):
             return .run { send in
                 await send(.increment)
             }
             .animation(.spring)
-        case .animatedNilAnimation:
+        case .action(.animatedNilAnimation):
             return .send(.increment)
                 .animation(nil)
         }
@@ -84,7 +87,7 @@ struct AnimationEffectTests {
     // MARK: - Structure
 
     @Test func `Animated send keeps send operation`() {
-        let effect = Effect<AnimationReducer.Action>.send(.increment).animation(.easeIn)
+        let effect = Effect<AnimationReducer.Event>.send(.increment).animation(.easeIn)
 
         guard case .send(let action) = effect.operation else {
             Issue.record("expected .send, got \(effect.operation)")
@@ -95,7 +98,7 @@ struct AnimationEffectTests {
     }
 
     @Test func `Animated merge keeps merge operation`() {
-        let effect = Effect<AnimationReducer.Action>.merge(.increment, .increment).animation(.easeInOut)
+        let effect = Effect<AnimationReducer.Event>.merge(.increment, .increment).animation(.easeInOut)
 
         guard case .merge(let actions) = effect.operation else {
             Issue.record("expected .merge, got \(effect.operation)")
@@ -106,7 +109,7 @@ struct AnimationEffectTests {
     }
 
     @Test func `Animated run keeps run operation`() {
-        let effect = Effect<AnimationReducer.Action>.run { send in
+        let effect = Effect<AnimationReducer.Event>.run { send in
             await send(.increment)
         }.animation(.spring)
 
@@ -118,7 +121,7 @@ struct AnimationEffectTests {
     }
 
     @Test func `Nil animation drops animation`() {
-        let effect = Effect<AnimationReducer.Action>.send(.increment).animation(nil)
+        let effect = Effect<AnimationReducer.Event>.send(.increment).animation(nil)
 
         guard case .send(let action) = effect.operation else {
             Issue.record("expected .send, got \(effect.operation)")
@@ -132,7 +135,7 @@ struct AnimationEffectTests {
     /// animation, not silently no-op. Before the fix the method guarded on `nil` and
     /// returned `self`, so this chain would have kept `.easeIn` instead of clearing it.
     @Test func `Nil animation clears previously attached animation`() {
-        let effect = Effect<AnimationReducer.Action>
+        let effect = Effect<AnimationReducer.Event>
             .send(.increment)
             .animation(.easeIn)
             .animation(nil)
