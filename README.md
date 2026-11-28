@@ -134,7 +134,7 @@ store.send(.loaded([]))      // error: type 'ItemsReducer.Action' has no member 
 
 `Message` is `.action(Action)` or `.event(Event)`. The store builds it: `send(_:)` wraps an action, and whatever an effect sends arrives as an event. The compiler enforces both directions — a caller can't send an `Event`, and an effect can't send an `Action`. When two entry points do the same work, list them in one branch (`case .action(.refreshTapped), .action(.onAppear):`).
 
-`Message` is a typealias inside `Reducer` for `ReducerMessage<Action, Event>`. If your app has its own type named `Message`, that type wins inside the reducer; spell the parameter `Self.Message` there.
+If your app has its own type named `Message`, that type wins inside the reducer; spell the parameter `Self.Message` there.
 
 A reducer with a nested type that happens to be named `Event` is read as declaring events. Rename the nested type if that isn't what you mean.
 

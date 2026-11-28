@@ -119,8 +119,17 @@ final public class Store<R: Reducer> {
     func resolve(_ state: State, _ message: R.Message) -> Resolution<State, R.Event> {
         var currentState = state
         let effect = reducer.reduce(into: &currentState, message)
-        logger.info("\(name): resolve `\(message.payload)`: \(currentState)")
+        logger.info("\(name): resolve `\(payload(of: message))`: \(currentState)")
         return Resolution(state: currentState, effect: effect)
+    }
+
+    /// The action or event a message carries, for logging. A reducer with a single
+    /// list of actions logs the same text whichever way the action arrived.
+    private func payload(of message: R.Message) -> Any {
+        switch message {
+        case let .action(action): action
+        case let .event(event): event
+        }
     }
 
     /// Handles the provided effect. `.send`/`.merge` deliver synchronously; `.run`
@@ -213,16 +222,5 @@ final public class Store<R: Reducer> {
             return
         }
         logger.info("\(self.name): cancel miss for id \(String(describing: id))")
-    }
-}
-
-extension ReducerMessage {
-    /// The action or event this message carries, for logging. A reducer with a single
-    /// list of actions logs the same text whichever way the action arrived.
-    fileprivate var payload: Any {
-        switch self {
-        case let .action(action): action
-        case let .event(event): event
-        }
     }
 }
