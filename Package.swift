@@ -1,6 +1,5 @@
 // swift-tools-version: 6.2
 
-import CompilerPluginSupport
 import PackageDescription
 
 let strictSettings: [SwiftSetting] = [
@@ -24,29 +23,15 @@ let package = Package(
             name: "FlowKit",
             targets: ["FlowKit"])
     ],
-    dependencies: [
-        .package(url: "https://github.com/swiftlang/swift-syntax", exact: "603.0.1")
-    ],
     targets: [
         .target(
             name: "FlowKit",
-            dependencies: [
-                "FlowMacros"
-            ],
             swiftSettings: strictSettings
         ),
         .testTarget(
             name: "FlowKitTests",
             dependencies: [
                 "FlowKit"
-            ],
-            swiftSettings: strictSettings
-        ),
-        .macro(
-            name: "FlowMacros",
-            dependencies: [
-                .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
-                .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
             ],
             swiftSettings: strictSettings
         )

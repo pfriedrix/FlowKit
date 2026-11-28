@@ -248,15 +248,4 @@ public struct Send<R: Reducer>: Sendable {
         guard !Task.isCancelled else { return }
         await self.send(message)
     }
-
-    /// Dispatches an action to a shared store referenced by `keyPath` in `StoreValues`.
-    public func callAsFunction<Other: Reducer, S: Store<Other>>(
-        _ keyPath: sending KeyPath<StoreValues, S>,
-        action: S.Action
-    ) async {
-        guard !Task.isCancelled else { return }
-        await MainActor.run {
-            StoreValues.current(keyPath).send(action)
-        }
-    }
 }

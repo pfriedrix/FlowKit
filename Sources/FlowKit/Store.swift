@@ -99,9 +99,6 @@ final public class Store<R: Reducer> {
     /// Initializes the store with an initial state, a reducer, and a handler for each
     /// operation in the reducer's ``Reducer/Requests``.
     ///
-    /// MainActor-isolated: every `StoreKey.defaultValue` that constructs a store
-    /// must be declared `@MainActor` (the `@Inject` macro emits this by default).
-    ///
     /// - Parameters:
     ///   - initial: The initial state of the store.
     ///   - reducer: The reducer that will handle actions and state updates.
