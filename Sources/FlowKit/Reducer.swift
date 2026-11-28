@@ -94,7 +94,7 @@ public protocol Reducer<State, Action>: Sendable {
     ///   - message: The action or the event to apply to the state.
     /// - Returns: An effect that may trigger further state updates.
     @MainActor
-    func reduce(into state: inout State, _ message: ReducerMessage<Action, Event>) -> Effect<Event>
+    func reduce(into state: inout State, _ message: Message) -> Effect<Event>
 }
 
 extension Reducer {
@@ -117,7 +117,7 @@ extension Reducer where Event == Action {
     /// Applies an action or an event through `reduce(into:action:)`, for reducers
     /// with a single list of actions.
     @MainActor
-    public func reduce(into state: inout State, _ message: ReducerMessage<Action, Event>) -> Effect<Event> {
+    public func reduce(into state: inout State, _ message: Message) -> Effect<Event> {
         switch message {
         case let .action(action), let .event(action):
             reduce(into: &state, action: action)
