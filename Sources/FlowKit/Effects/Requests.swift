@@ -29,8 +29,8 @@ extension EffectOf {
     ///
     /// The handler starts once this reducer has returned and its new state is in place;
     /// the answer comes later. Make the effect cancellable with
-    /// ``cancellable(id:cancelInFlight:)`` to stop waiting with ``cancel(id:)``. Closing or
-    /// releasing the store stops waiting too.
+    /// ``cancellable(id:cancelInFlight:)`` to stop waiting with ``cancel(id:)``. Releasing
+    /// the store stops waiting too.
     public static func ask<Value: Sendable>(
         _ operation: any KeyPath<R.Requests, Ask<Void, Value>> & Sendable,
         then: @escaping @Sendable (Answer<Value>) -> R.Event

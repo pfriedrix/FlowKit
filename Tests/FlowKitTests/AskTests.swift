@@ -147,16 +147,6 @@ struct AskTests {
 
     // MARK: - Unanswered
 
-    @Test func `Closing the bound store gives unanswered`() {
-        let store = makeStore(pick: showingPicker)
-        store.send(.pickTapped)
-
-        recorder.pickers[0].close()
-
-        #expect(store.state.answers == [.unanswered])
-        #expect(recorder.entries == ["start"])
-    }
-
     @Test func `Releasing the bound store gives unanswered`() {
         let store = makeStore(pick: showingPicker)
         store.send(.pickTapped)
@@ -207,7 +197,7 @@ struct AskTests {
 
         recorder.pickers[0].send(.chose(3))
         recorder.pickers[0].send(.chose(4))
-        recorder.pickers[0].close()
+        recorder.pickers.removeAll()
 
         #expect(store.state.answers == [.answered(3)])
         #expect(recorder.entries == ["start", "end after [FlowKit.Answer<Swift.Int>.answered(3)]"])
@@ -227,16 +217,15 @@ struct AskTests {
 
     // MARK: - Cancellation
 
-    @Test func `Closing the asking store runs end and drops a late answer`() {
-        let store = makeStore(pick: showingPicker)
-        store.send(.pickTapped)
+    @Test func `Releasing the asking store runs end and drops a late answer`() {
+        var store: Store<AskingReducer>? = makeStore(pick: showingPicker)
+        store?.send(.pickTapped)
 
-        store.close()
+        store = nil
         recorder.pickers[0].send(.chose(5))
 
+        #expect(recorder.asker == nil)
         #expect(recorder.entries == ["start", "end after []"])
-        #expect(store.state.answers.isEmpty)
-        #expect(store.openAsks.isEmpty)
     }
 
     @Test func `Releasing the asking store runs onCancel when nothing is bound`() {

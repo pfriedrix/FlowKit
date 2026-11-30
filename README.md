@@ -68,15 +68,13 @@ struct CounterView: View {
 @Observable
 public final class Store<R: Reducer> {
     public private(set) var state: State
-    public private(set) var isClosed: Bool
     public init(initial: State, reducer: R, requests: R.Requests)
     public convenience init(initial: State, reducer: R)   // a reducer that declares no Requests
     public func send(_ action: Action)
-    public func close()
 }
 ```
 
-`send(_:)` runs the reducer synchronously on MainActor, commits the new state, then schedules any returned effect. The store keeps track of its in-flight `.run` effects and the requests it waits answers for, and cancels them when it is closed or released — see [Closing a store](#closing-a-store).
+`send(_:)` runs the reducer synchronously on MainActor, commits the new state, then schedules any returned effect. The store keeps track of its in-flight `.run` effects and the requests it waits answers for, and cancels them once nothing holds it — see [When a store stops](#when-a-store-stops).
 
 `requests:` says what each of the reducer's [requests](#talking-to-another-store) does. A reducer that declares none is created without it.
 
@@ -361,13 +359,13 @@ The handler gets a `Reply`. It answers with `reply.answer(value)` or `reply.decl
 The request always ends, and the reducer always learns how. `.unanswered` comes when:
 
 - the handler declines;
-- the store bound with `reply.bind(to:start:end:)` is closed or released before answering, such as a sheet swiped away;
+- the store bound with `reply.bind(to:start:end:)` is released before answering, such as a sheet swiped away;
 - a store given to `Ask(using:)` is gone when the request comes;
 - the reply is released without an answer, so nobody can answer any more.
 
 `bind(to:start:end:)` runs `start` at once, to show the store that answers, and `end` exactly once when the request ends while that store is still alive, to take it away. The store that asked gets its event before `end` runs. If the bound store is gone already, `end` doesn't run.
 
-The request is cancelled when the store that asked is closed or released, or returns `.cancel(id:)` for an `.ask` made `.cancellable(id:)`; `cancelInFlight: true` cancels the previous one. The late answer is dropped, no event comes, and the reply runs `end`, or `onCancel` for a handler whose answer doesn't come from a store, such as a system photo picker.
+The request is cancelled when the store that asked is released, or returns `.cancel(id:)` for an `.ask` made `.cancellable(id:)`; `cancelInFlight: true` cancels the previous one. The late answer is dropped, no event comes, and the reply runs `end`, or `onCancel` for a handler whose answer doesn't come from a store, such as a system photo picker.
 
 A handler that answers at once is delivered at once, nested like any synchronous message. `Ask.answer(value)` and `Ask.decline` answer at once, for tests and previews.
 
@@ -379,34 +377,17 @@ A handler that answers at once is delivered at once, nested like any synchronous
 - **Don't persist that a reducer waits for an answer.** After a relaunch no answer comes, and a button would wait forever. The same goes for a loading flag set before a `.run`.
 - **A nested type named `Requests` declares requests.** As with `Event`, a reducer with a nested type that happens to have this name needs `requests:` to create its store. Rename the type if that isn't what you mean.
 
-## Closing a store
+## When a store stops
 
-A store stops its work in two ways.
+A store works while something holds it. Once nothing does, it stops and ends what it was part of:
 
-**When nothing holds it any more**, it cancels the effects it has in flight. An effect doesn't keep its store alive, so a request started by a screen is cancelled once the screen's store is released.
-
-**When you call `close()`**, for a store that is done while something may still hold it, such as a view that is animating away:
-
-```swift
-let store = Store(initial: .init(), reducer: DetailsReducer(api: api))
-store.send(.onAppear)        // starts a request
-
-store.close()                // the screen is gone
-
-store.isClosed               // true
-store.send(.refreshTapped)   // ignored
-```
-
-`close()` cancels every effect in flight. From then on the store ignores what is sent to it: actions from callers, actions from other stores, and whatever its own effects still send. Its `state` stays readable and no longer changes.
-
-Closing is final, and closing a closed store does nothing.
-
-Closing or releasing a store also ends what it was part of:
-
+- the effects it has in flight are cancelled;
 - the requests it asked and still waits answers for are cancelled: a late answer is dropped, and each reply runs its `end` or `onCancel`;
-- a request whose reply is bound to this store with `bind(to:start:end:)` gets `.unanswered`.
+- a request whose reply is bound to it with `bind(to:start:end:)` gets `.unanswered`.
 
-> Cancellation is cooperative, here as in `.cancel(id:)`. An effect that doesn't observe it runs to its end, but what it sends afterwards is ignored.
+Neither an effect nor a `.send(to:)` or `using:` handler keeps a store alive, so a screen's store stops once the app lets go of the screen, such as when it is popped.
+
+> Cancellation is cooperative, here as in `.cancel(id:)`. An effect that doesn't observe it runs to its end, but what it sends afterwards goes nowhere.
 
 ## SwiftUI
 

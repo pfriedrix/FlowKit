@@ -52,12 +52,6 @@ final public class Store<R: Reducer> {
 
     private(set) var tasks: [UUID: RunningEffect] = [:]
 
-    /// Whether the store has been closed.
-    ///
-    /// A closed store ignores every action sent to it and everything its own effects
-    /// send back, so its state no longer changes.
-    public private(set) var isClosed = false
-
     let requests: R.Requests
 
     /// A request of this store waiting for its answer. The reply is held weakly: one that
@@ -72,7 +66,7 @@ final public class Store<R: Reducer> {
     @ObservationIgnored
     private(set) var openAsks: [UUID: OpenAsk] = [:]
 
-    /// Run once when the store is closed or released, so the replies bound to it end as
+    /// Run once when the store is released, so the replies bound to it end as
     /// `.unanswered`.
     @ObservationIgnored
     private var goneHandlers: [UUID: @MainActor () -> Void] = [:]
@@ -87,54 +81,19 @@ final public class Store<R: Reducer> {
     }
 
     /// Sends an action to the store, triggering a state update.
-    ///
-    /// A closed store ignores the action.
     public func send(_ action: Action) {
         deliver(.action(action))
     }
 
-    /// Stops the store: cancels every effect it has in flight and makes it ignore
-    /// everything sent to it from now on.
-    ///
-    /// Call it when what the store stands for is gone, such as a screen that was
-    /// closed, while something may still hold the store. A store that nothing holds
-    /// any more cancels its effects on its own.
-    ///
-    /// Closing is final, and closing a closed store does nothing.
-    ///
-    /// - Note: Cancellation is cooperative. An effect that doesn't observe it runs to
-    ///   its end, but whatever it sends afterwards is ignored.
-    public func close() {
-        guard !isClosed else { return }
-        isClosed = true
-        cancelAll()
-        reportGone()
-        logger.info("\(name): store closed")
-    }
-
-    /// Cancels the store's in-flight effects once nothing holds the store any more.
+    /// Once nothing holds the store any more: cancels its in-flight effects and the
+    /// requests it waits answers for, and ends the replies bound to it as `.unanswered`.
     isolated deinit {
-        cancelAll()
-        reportGone()
-    }
-
-    /// Cancels every in-flight effect and stops waiting for every open request.
-    private func cancelAll() {
         for entry in tasks.values { entry.task.cancel() }
-        tasks.removeAll()
-        let asks = openAsks.values
-        openAsks.removeAll()
-        for ask in asks { ask.reply?.cancel() }
+        for ask in openAsks.values { ask.reply?.cancel() }
+        for handler in goneHandlers.values { handler() }
     }
 
-    /// Tells the replies bound to this store that it is gone.
-    private func reportGone() {
-        let handlers = goneHandlers.values
-        goneHandlers.removeAll()
-        for handler in handlers { handler() }
-    }
-
-    /// Runs `handler` once when the store is closed or released, for ``Reply/bind(to:start:end:)``.
+    /// Runs `handler` once when the store is released, for ``Reply/bind(to:start:end:)``.
     /// The token it returns is for ``stopWhenGone(_:)``.
     func whenGone(_ handler: @escaping @MainActor () -> Void) -> UUID {
         let token = UUID()
@@ -154,10 +113,6 @@ final public class Store<R: Reducer> {
     /// effect did, so only the store may deliver it. Code outside the store sends
     /// actions through `send(_:)`.
     func deliver(_ message: R.Message) {
-        guard !isClosed else {
-            logger.info("\(name): ignored `\(payload(of: message))`, the store is closed")
-            return
-        }
         logger.action("\(name).\(payload(of: message))")
         dispatch(state, message)
     }
@@ -274,20 +229,21 @@ final public class Store<R: Reducer> {
 
         let key = UUID()
 
+        // The store is looked up only once on MainActor: a strong reference held while
+        // waiting for MainActor would keep a released store alive and deliver into it.
         let send = Send<R> { [weak self] message in
-            guard let self else { return }
             await MainActor.run {
                 // `Send` checks for cancellation before the hop. Check again after it:
                 // `.cancel(id:)` or `cancelInFlight` may have cancelled this effect
                 // while its send was waiting for MainActor.
-                guard !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled else { return }
                 self.deliver(message)
             }
         }
 
         let task = Task.detached(priority: priority) { [weak self] in
             await operation(send)
-            await self?.finish(key: key)
+            await MainActor.run { self?.finish(key: key) }
         }
 
         tasks[key] = RunningEffect(id: id, task: task)

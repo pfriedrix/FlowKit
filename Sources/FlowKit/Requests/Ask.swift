@@ -82,8 +82,8 @@ public struct Ask<Input: Sendable, Value: Sendable>: Sendable {
 public enum Answer<Value: Sendable>: Sendable {
     /// The handler answered with a value.
     case answered(Value)
-    /// No answer will come: the handler declined, the store bound to the reply was closed
-    /// or released, or the reply was released without an answer.
+    /// No answer will come: the handler declined, the store bound to the reply was
+    /// released, or the reply was released without an answer.
     case unanswered
 }
 
@@ -98,10 +98,10 @@ extension Answer: Hashable where Value: Hashable {}
 /// A request ends in exactly one way:
 /// - an answer, through ``answer(_:)`` or ``tell``;
 /// - ``Answer/unanswered``, through ``decline()``, when the store bound with
-///   ``bind(to:start:end:)`` is closed or released, or when the reply is released
-///   without an answer;
-/// - cancellation, when the store that asked is closed or released, or cancels the
-///   request by its id. A late answer is then dropped, and no event comes.
+///   ``bind(to:start:end:)`` is released, or when the reply is released without an
+///   answer;
+/// - cancellation, when the store that asked is released, or cancels the request by
+///   its id. A late answer is then dropped, and no event comes.
 @MainActor
 public final class Reply<Value: Sendable>: Sendable {
     /// Hands the answer to the store that asked. Cleared once the request has ended.
@@ -138,8 +138,8 @@ public final class Reply<Value: Sendable>: Sendable {
     /// request ends with an answer, ``Answer/unanswered`` or cancellation while the store is
     /// still alive, to take it away. The store that asked gets its event before `end` runs.
     ///
-    /// The store is held weakly and comes to both closures as a parameter. If it is closed
-    /// or released before answering, the answer is ``Answer/unanswered`` and `end` doesn't
+    /// The store is held weakly and comes to both closures as a parameter. If it is
+    /// released before answering, the answer is ``Answer/unanswered`` and `end` doesn't
     /// run: the store is gone already, such as a sheet swiped away.
     ///
     /// Bind a reply once, before it ends. A reply that has ended doesn't run `start`.
@@ -152,10 +152,6 @@ public final class Reply<Value: Sendable>: Sendable {
             Logger.shared.info("a reply was bound after its request ended; nothing was shown")
             return
         }
-        guard !store.isClosed else {
-            finish(.unanswered)
-            return
-        }
         unbind?()
         let box = WeakBox(store)
         let token = store.whenGone { [weak self] in self?.boundStoreGone() }
@@ -164,8 +160,8 @@ public final class Reply<Value: Sendable>: Sendable {
         start(store)
     }
 
-    /// Runs `body` when the store that asked is closed or released, or cancels the request,
-    /// before an answer.
+    /// Runs `body` when the store that asked is released, or cancels the request, before
+    /// an answer.
     ///
     /// For a handler whose answer doesn't come from a store, such as a system photo picker:
     /// `body` takes it away. If the request was cancelled already, `body` runs at once.
@@ -198,7 +194,7 @@ public final class Reply<Value: Sendable>: Sendable {
         runEnd()
     }
 
-    /// The bound store was closed or released before answering: `.unanswered`, without `end`.
+    /// The bound store was released before answering: `.unanswered`, without `end`.
     private func boundStoreGone() {
         guard !hasEnded else { return }
         end = nil

@@ -4,18 +4,22 @@ import Testing
 @testable import FlowKit
 
 /// Counts what became of the effects a store under test started.
-final class CloseProbe: Sendable {
-    private let counts = OSAllocatedUnfairLock(initialState: (cancelled: 0, finished: 0))
+final class ReleaseProbe: Sendable {
+    private let counts = OSAllocatedUnfairLock(initialState: (started: 0, cancelled: 0, finished: 0, delivered: 0))
 
+    var started: Int { counts.withLock { $0.started } }
     var cancelled: Int { counts.withLock { $0.cancelled } }
     var finished: Int { counts.withLock { $0.finished } }
+    var delivered: Int { counts.withLock { $0.delivered } }
 
+    func markStarted() { counts.withLock { $0.started += 1 } }
     func markCancelled() { counts.withLock { $0.cancelled += 1 } }
     func markFinished() { counts.withLock { $0.finished += 1 } }
+    func markDelivered() { counts.withLock { $0.delivered += 1 } }
 }
 
-struct ClosableReducer: Reducer {
-    let probe: CloseProbe
+struct ReleasableReducer: Reducer {
+    let probe: ReleaseProbe
 
     struct State: Equatable, Sendable {
         var count = 0
@@ -26,6 +30,7 @@ struct ClosableReducer: Reducer {
         case increment
         case loadTapped
         case detachedLoadTapped
+        case sendNowTapped
     }
 
     enum Event: Sendable {
@@ -57,7 +62,14 @@ struct ClosableReducer: Reducer {
                     probe.markFinished()
                 }
             }
+        case .action(.sendNowTapped):
+            return .run { [probe] send in
+                probe.markStarted()
+                await send(.loaded("now"))
+                probe.markFinished()
+            }
         case let .event(.loaded(value)):
+            probe.markDelivered()
             state.loaded.append(value)
             return .none
         }
@@ -65,68 +77,48 @@ struct ClosableReducer: Reducer {
 }
 
 @MainActor
-struct StoreCloseTests {
-    let probe = CloseProbe()
+struct StoreReleaseTests {
+    let probe = ReleaseProbe()
 
-    func makeStore() -> Store<ClosableReducer> {
-        Store(initial: .init(), reducer: ClosableReducer(probe: probe))
+    func makeStore() -> Store<ReleasableReducer> {
+        Store(initial: .init(), reducer: ReleasableReducer(probe: probe))
     }
 
-    @Test func `Closing a store cancels its in-flight effect`() async throws {
-        let store = makeStore()
-        store.send(.loadTapped)
-        #expect(!store.isClosed)
-        #expect(store.tasks.count == 1)
-
-        store.close()
-
-        #expect(store.isClosed)
-        #expect(store.tasks.isEmpty)
-        try await waitForStateChange(timeout: 2) { probe.cancelled == 1 }
-        #expect(store.state.loaded == [])
-    }
-
-    @Test func `A closed store ignores actions`() {
-        let store = makeStore()
-        store.send(.increment)
-        #expect(store.state.count == 1)
-
-        store.close()
-        store.send(.increment)
-
-        #expect(store.state.count == 1)
-    }
-
-    @Test func `A closed store ignores what its effects send`() async throws {
-        let store = makeStore()
-        store.send(.detachedLoadTapped)
-
-        store.close()
-        try await waitForStateChange(timeout: 2) { probe.finished == 1 }
-
-        #expect(store.state.loaded == [])
-    }
-
-    @Test func `An open store takes what the same effect sends`() async throws {
+    @Test func `A held store takes what a detached effect sends`() async throws {
         let store = makeStore()
         store.send(.detachedLoadTapped)
 
         try await waitForStateChange(timeout: 2) { store.state.loaded == ["detached"] }
     }
 
-    @Test func `Closing a closed store does nothing`() {
-        let store = makeStore()
-        store.send(.loadTapped)
+    @Test func `An effect that outlives its store doesn't keep it alive`() async throws {
+        var store: Store<ReleasableReducer>? = makeStore()
+        weak let released = store
+        store?.send(.detachedLoadTapped)
 
-        store.close()
-        store.close()
+        store = nil
 
-        #expect(store.isClosed)
-        #expect(store.tasks.isEmpty)
+        #expect(released == nil)
+        try await waitForStateChange(timeout: 2) { probe.finished == 1 }
+    }
+
+    @Test func `A send waiting for MainActor doesn't reach a store released meanwhile`() async throws {
+        var store: Store<ReleasableReducer>? = makeStore()
+        weak let released = store
+        store?.send(.sendNowTapped)
+        // Hold MainActor until the effect has sent and waits for it.
+        while probe.started == 0 {}
+        usleep(20_000)
+
+        store = nil
+
+        #expect(released == nil)
+        try await waitForStateChange(timeout: 2) { probe.finished == 1 }
+        #expect(probe.delivered == 0)
     }
 
     @Test func `A store that nothing holds any more cancels its in-flight effect`() async throws {
-        var store: Store<ClosableReducer>? = makeStore()
+        var store: Store<ReleasableReducer>? = makeStore()
         store?.send(.loadTapped)
         #expect(probe.cancelled == 0)
 
