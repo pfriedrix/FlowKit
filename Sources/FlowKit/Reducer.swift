@@ -80,6 +80,19 @@ public protocol Reducer<State, Action>: Sendable {
     /// all actions.
     associatedtype Event: Sendable = Never
 
+    /// What the reducer may ask of other stores. Each property is one operation, such
+    /// as a ``Tell`` when no answer is needed.
+    ///
+    /// The code that creates the store gives a handler for every operation through
+    /// `Store(initial:reducer:requests:)`, so the compiler checks both sides: the
+    /// reducer asks only for what is declared here, and no store is created without a
+    /// handler for each operation. A reducer that needs nothing from other stores
+    /// leaves it out, and its requests are ``Standalone``.
+    ///
+    /// Services such as the network or storage don't belong here: pass them to the
+    /// reducer's initializer and call them from `.run`.
+    associatedtype Requests: Sendable = Standalone
+
     /// Reduces the current state by applying an action from outside or an event from an effect.
     ///
     /// This method modifies the state based on the provided message and returns

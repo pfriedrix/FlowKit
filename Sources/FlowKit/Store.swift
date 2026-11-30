@@ -75,7 +75,12 @@ final public class Store<R: Reducer> {
     /// send back, so its state no longer changes.
     public private(set) var isClosed = false
 
-    /// Initializes the store with an initial state and a reducer.
+    /// The handlers for what the reducer may ask of other stores, given by the code that
+    /// created the store.
+    let requests: R.Requests
+
+    /// Initializes the store with an initial state, a reducer, and a handler for each
+    /// operation in the reducer's ``Reducer/Requests``.
     ///
     /// MainActor-isolated: every `StoreKey.defaultValue` that constructs a store
     /// must be declared `@MainActor` (the `@Inject` macro emits this by default).
@@ -83,9 +88,11 @@ final public class Store<R: Reducer> {
     /// - Parameters:
     ///   - initial: The initial state of the store.
     ///   - reducer: The reducer that will handle actions and state updates.
-    public required init(initial: State, reducer: R) {
+    ///   - requests: What runs when the reducer performs one of its requests.
+    public init(initial: State, reducer: R, requests: R.Requests) {
         self.state = initial
         self.reducer = reducer
+        self.requests = requests
         logger.info("\(name): store initialized")
     }
 
@@ -204,7 +211,32 @@ final public class Store<R: Reducer> {
             )
         case let .cancel(id):
             cancel(id: id)
+        case let .perform(operation, input, perform):
+            logRequest(operation, input)
+            RequestNesting.enter(name)
+            defer { RequestNesting.leave() }
+            perform(requests)
+        case let .combine(effects):
+            for effect in effects { handle(effect) }
         }
+    }
+
+    /// Logs a request as `MemberDetail → close` or `MemberDetail → memberRemoved(42)`.
+    private func logRequest(_ operation: AnyKeyPath, _ input: AnyHashable?) {
+        let operationName = Self.name(of: operation)
+        if let input {
+            logger.info("\(name) → \(operationName)(\(String(describing: input.base)))")
+        } else {
+            logger.info("\(name) → \(operationName)")
+        }
+    }
+
+    /// The name of an operation without its root type: `\Requests.navigation.pop`
+    /// becomes `navigation.pop`.
+    nonisolated static func name(of operation: AnyKeyPath) -> String {
+        let full = String(describing: operation)
+        guard let dot = full.firstIndex(of: ".") else { return full }
+        return String(full[full.index(after: dot)...])
     }
 
     /// The single entry point for every `.run` effect, cancellable or not.
@@ -263,5 +295,19 @@ final public class Store<R: Reducer> {
             return
         }
         logger.info("\(self.name): cancel miss for id \(String(describing: id))")
+    }
+}
+
+extension Store where R.Requests == Standalone {
+    /// Initializes the store of a reducer that needs nothing from other stores.
+    ///
+    /// A reducer that declares ``Reducer/Requests`` has no such initializer: its store
+    /// is created with `init(initial:reducer:requests:)`, with a handler for each operation.
+    ///
+    /// - Parameters:
+    ///   - initial: The initial state of the store.
+    ///   - reducer: The reducer that will handle actions and state updates.
+    public convenience init(initial: State, reducer: R) {
+        self.init(initial: initial, reducer: reducer, requests: Standalone())
     }
 }

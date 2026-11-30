@@ -38,6 +38,15 @@ public struct EffectOf<R: Reducer> {
             operation: @Sendable (_ send: Send<R>) async -> Void
         )
         case cancel(AnyHashable)
+        /// One of the reducer's ``Reducer/Requests`` without an answer. `operation` and
+        /// `input` are kept so two effects can be compared; `perform` runs the handler.
+        case perform(
+            operation: AnyKeyPath,
+            input: AnyHashable?,
+            perform: @MainActor @Sendable (R.Requests) -> Void
+        )
+        /// Several effects of one step, handled left to right.
+        case combine([EffectOf<R>])
     }
 
     /// The operation that this effect represents.
@@ -169,6 +178,9 @@ extension EffectOf: Equatable where R.Action: Equatable, R.Event: Equatable {
     /// `.run` effects compare by `TaskPriority`, `cancellationId`, and
     /// `cancelInFlight` — the closure itself is treated as opaque, since
     /// closures cannot be compared.
+    ///
+    /// `.perform` effects are equal when they name the same operation with equal
+    /// input; `.combine` effects when their effects are equal in the same order.
     public static func == (lhs: EffectOf, rhs: EffectOf) -> Bool {
         switch (lhs.operation, rhs.operation) {
         case (.none, .none):
@@ -181,6 +193,10 @@ extension EffectOf: Equatable where R.Action: Equatable, R.Event: Equatable {
             return lhsP == rhsP && lhsId == rhsId && lhsCancel == rhsCancel
         case let (.cancel(lhsId), .cancel(rhsId)):
             return lhsId == rhsId
+        case let (.perform(lhsOperation, lhsInput, _), .perform(rhsOperation, rhsInput, _)):
+            return lhsOperation == rhsOperation && lhsInput == rhsInput
+        case let (.combine(lhsEffects), .combine(rhsEffects)):
+            return lhsEffects == rhsEffects
         default:
             return false
         }

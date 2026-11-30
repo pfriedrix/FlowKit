@@ -14,6 +14,11 @@ struct EffectEquatableTests {
         struct State: Sendable {}
         typealias Action = TestAction
 
+        struct Requests: Sendable {
+            var first: Tell<Int>
+            var second: Tell<Int>
+        }
+
         func reduce(into state: inout State, _ message: Message) -> Effect {
             .none
         }
@@ -95,6 +100,37 @@ struct EffectEquatableTests {
         let lhs: EffectOf<TestReducer> = .cancel(id: "one")
         let rhs: EffectOf<TestReducer> = .cancel(id: "two")
         #expect(lhs != rhs)
+    }
+
+    @Test func `Perform unequal when inputs differ`() {
+        let lhs: EffectOf<TestReducer> = .perform(\.first, 1)
+        let rhs: EffectOf<TestReducer> = .perform(\.first, 2)
+        #expect(lhs != rhs)
+    }
+
+    @Test func `Perform unequal when operations differ`() {
+        let lhs: EffectOf<TestReducer> = .perform(\.first, 1)
+        let rhs: EffectOf<TestReducer> = .perform(\.second, 1)
+        #expect(lhs != rhs)
+    }
+
+    @Test func `Combine equal when effects match`() {
+        let lhs: EffectOf<TestReducer> = .combine(.perform(\.first, 1), .send(.a))
+        let rhs: EffectOf<TestReducer> = .combine(.perform(\.first, 1), .send(.a))
+        #expect(lhs == rhs)
+    }
+
+    @Test func `Combine unequal when the order differs`() {
+        let lhs: EffectOf<TestReducer> = .combine(.perform(\.first, 1), .send(.a))
+        let rhs: EffectOf<TestReducer> = .combine(.send(.a), .perform(\.first, 1))
+        #expect(lhs != rhs)
+    }
+
+    @Test func `Combine leaves out none`() {
+        let single: EffectOf<TestReducer> = .combine(.none, .send(.a), .none)
+        let empty: EffectOf<TestReducer> = .combine(.none, .none)
+        #expect(single == .send(.a))
+        #expect(empty.isNone)
     }
 
     @Test func `Different cases are unequal`() {

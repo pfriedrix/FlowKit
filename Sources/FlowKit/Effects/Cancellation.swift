@@ -29,7 +29,7 @@ extension EffectOf {
                 ),
                 animation: self.animation
             )
-        case .none, .send, .merge, .cancel:
+        case .none, .send, .merge, .cancel, .perform, .combine:
             return self
         }
     }

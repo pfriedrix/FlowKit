@@ -25,6 +25,34 @@ private struct StoredCounterReducer: Reducer {
     }
 }
 
+/// Reports every new value to another store through a request.
+private struct ReportingCounterReducer: Reducer {
+    struct State: Equatable, Sendable {
+        var value: Int = 0
+    }
+
+    enum Action {
+        case increment
+    }
+
+    struct Requests: Sendable {
+        var changed: Tell<Int>
+    }
+
+    func reduce(into state: inout State, _ message: Message) -> Effect {
+        switch message {
+        case .action(.increment):
+            state.value += 1
+            return .perform(\.changed, state.value)
+        }
+    }
+}
+
+@MainActor
+private final class ReportedValues {
+    var values: [Int] = []
+}
+
 @MainActor
 struct PersistenceTests {
 
@@ -117,6 +145,21 @@ struct PersistenceTests {
         }
         #expect(firstMemory.value?.value == 2)
         #expect(secondMemory.value?.value == -1)
+    }
+
+    // MARK: - Requests
+
+    @Test func `A persisted store restores its state and runs its request handlers`() async throws {
+        let memory = InMemoryPersistence(ReportingCounterReducer.State(value: 5))
+        let reported = ReportedValues()
+
+        let store = Store(reducer: ReportingCounterReducer(), default: .init(), persistence: memory, requests: .init(
+            changed: Tell { [reported] in reported.values.append($0) }
+        ))
+        store.send(.increment)
+
+        #expect(reported.values == [6])
+        try await waitForStateChange(timeout: 5.0) { memory.value?.value == 6 }
     }
 
     // MARK: - InMemoryPersistence
