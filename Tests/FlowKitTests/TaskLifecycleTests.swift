@@ -47,10 +47,10 @@ struct TaskLifecycleTests {
         // after the operation finishes — potentially before send(.taskCompleted) is
         // dispatched to MainActor. Wait for both to avoid a flaky assertion.
         try await waitForStateChange(timeout: 5.0) {
-            store.tasks.isEmpty && store.state.completedCount == 1
+            store.inFlight.isEmpty && store.state.completedCount == 1
         }
 
-        #expect(store.tasks.isEmpty)
+        #expect(store.inFlight.isEmpty)
         #expect(store.state.completedCount == 1)
     }
 
@@ -59,13 +59,13 @@ struct TaskLifecycleTests {
         let store = Store(initial: AsyncTaskReducer.State(), reducer: AsyncTaskReducer())
 
         store.send(.startShortTask)
-        #expect(store.tasks.count == 1, "Task must be registered synchronously before async body runs")
+        #expect(store.inFlight.count == 1, "Task must be registered synchronously before async body runs")
 
         try await waitForStateChange(timeout: 5.0) {
-            store.tasks.isEmpty
+            store.inFlight.isEmpty
         }
 
-        #expect(store.tasks.isEmpty)
+        #expect(store.inFlight.isEmpty)
     }
 
     // Test 3: Multiple concurrent tasks are all removed after they complete.
@@ -76,13 +76,13 @@ struct TaskLifecycleTests {
         store.send(.startShortTask)
         store.send(.startShortTask)
 
-        #expect(store.tasks.count == 3, "All three tasks must be registered")
+        #expect(store.inFlight.count == 3, "All three tasks must be registered")
 
         try await waitForStateChange(timeout: 5.0) {
-            store.state.completedCount == 3 && store.tasks.isEmpty
+            store.state.completedCount == 3 && store.inFlight.isEmpty
         }
 
-        #expect(store.tasks.isEmpty)
+        #expect(store.inFlight.isEmpty)
         #expect(store.state.completedCount == 3)
     }
 
@@ -98,11 +98,11 @@ struct TaskLifecycleTests {
         }
 
         try await waitForStateChange(timeout: 5.0) {
-            store.state.completedCount == 20 && store.tasks.isEmpty
+            store.state.completedCount == 20 && store.inFlight.isEmpty
         }
 
         #expect(store.state.completedCount == 20)
-        #expect(store.tasks.isEmpty)
+        #expect(store.inFlight.isEmpty)
     }
 
     // Test 5: Deallocating the store while a task is still running does not crash.
@@ -115,7 +115,7 @@ struct TaskLifecycleTests {
         )
 
         store!.send(.startLongTask)
-        #expect(store!.tasks.count == 1)
+        #expect(store!.inFlight.count == 1)
 
         // deinit cancels the task; the cleanup Task may still be enqueued on MainActor.
         store = nil

@@ -41,30 +41,20 @@ final public class Store<R: Reducer> {
     /// preserving per-action ordering. Not intended as a general-purpose hook.
     var willSave: (@Sendable (State) -> Void)? = nil
 
-    /// Every in-flight `.run` effect — cancellable or not. Keyed by a fresh
-    /// `UUID` so the detached task can capture a `Sendable` key for its
-    /// self-removal hop. `id` is the user-supplied cancellation id, if any;
-    /// `.cancel(id:)` and `cancelInFlight` scan values by `id`.
-    struct RunningEffect {
-        let id: AnyHashable?
-        let task: Task<Void, Never>
-    }
-
-    private(set) var tasks: [UUID: RunningEffect] = [:]
-
     let requests: R.Requests
 
-    /// A request of this store waiting for its answer. The reply is held weakly: one that
-    /// nobody else holds ends as `.unanswered`.
-    struct OpenAsk {
+    /// A `.run` whose task hasn't returned, or an `.ask` waiting for its answer. `id` is
+    /// the one given to `.cancellable(id:)`, which `.cancel(id:)` and `cancelInFlight`
+    /// look up.
+    struct InFlight {
         let id: AnyHashable?
-        weak var reply: (any OpenRequest)?
+        let cancel: @MainActor () -> Void
     }
 
-    /// The requests this store is waiting answers for. Keyed by a fresh `UUID`, so an
-    /// answer finds its entry; `.cancel(id:)` and `cancelInFlight` scan values by `id`.
+    /// What this store has in flight. Keyed by a fresh `UUID`, so an entry can remove
+    /// itself when its task returns or its answer comes.
     @ObservationIgnored
-    private(set) var openAsks: [UUID: OpenAsk] = [:]
+    private(set) var inFlight: [UUID: InFlight] = [:]
 
     /// Run once when the store is released, so the replies bound to it end as
     /// `.unanswered`.
@@ -88,8 +78,7 @@ final public class Store<R: Reducer> {
     /// Once nothing holds the store any more: cancels its in-flight effects and the
     /// requests it waits answers for, and ends the replies bound to it as `.unanswered`.
     isolated deinit {
-        for entry in tasks.values { entry.task.cancel() }
-        for ask in openAsks.values { ask.reply?.cancel() }
+        for work in inFlight.values { work.cancel() }
         for handler in goneHandlers.values { handler() }
     }
 
@@ -171,26 +160,27 @@ final public class Store<R: Reducer> {
     /// Starts the handler of a request with an answer, and waits for the answer.
     ///
     /// The request is registered before the handler starts, so an answer given at once
-    /// finds it and is delivered at once, nested like other synchronous messages.
+    /// removes its entry and is delivered at once, nested like other synchronous messages.
     private func ask(_ asking: Asking<R>) {
         if let id = asking.cancellationId, asking.cancelInFlight { cancel(id: id) }
         logRequest(asking.operation, asking.input)
 
         let key = UUID()
         let operationName = Self.name(of: asking.operation)
-        let (reply, start) = asking.open(requests) { [weak self] event, answer in
+        let (cancel, start) = asking.open(requests) { [weak self] event, answer in
             self?.receive(event, answer: answer, operationName: operationName, key: key)
         }
-        openAsks[key] = OpenAsk(id: asking.cancellationId, reply: reply)
+        inFlight[key] = InFlight(id: asking.cancellationId, cancel: cancel)
 
         RequestNesting.enter(name)
         defer { RequestNesting.leave() }
         start()
     }
 
-    /// Delivers the event for an answer, unless the request was cancelled meanwhile.
+    /// Delivers the event for an answer. A cancelled request gives none: its reply drops
+    /// the answer.
     private func receive(_ event: R.Event, answer: String, operationName: String, key: UUID) {
-        guard openAsks.removeValue(forKey: key) != nil else { return }
+        inFlight.removeValue(forKey: key)
         logger.info("\(name) ← \(operationName): \(answer)")
         deliver(.event(event))
     }
@@ -218,7 +208,7 @@ final public class Store<R: Reducer> {
     /// Registration and cancel-in-flight are synchronous on MainActor, so a `.cancel(id:)`
     /// dispatched in the same `send` chain always observes a freshly-registered entry.
     /// The user's async `operation` runs detached; completion hops back to MainActor
-    /// to remove the entry from `tasks`.
+    /// to remove the entry from `inFlight`.
     private func runEffect(
         id: AnyHashable?,
         cancelInFlight: Bool,
@@ -246,30 +236,25 @@ final public class Store<R: Reducer> {
             await MainActor.run { self?.finish(key: key) }
         }
 
-        tasks[key] = RunningEffect(id: id, task: task)
+        inFlight[key] = InFlight(id: id, cancel: { task.cancel() })
     }
 
     /// Called from the detached task when `operation` returns. No-op if the
     /// entry was already pulled by `.cancel(id:)` / `cancelInFlight`.
     private func finish(key: UUID) {
-        tasks.removeValue(forKey: key)
+        inFlight.removeValue(forKey: key)
     }
 
-    /// Cancels the cancellable effect or open request registered under `id`, if any.
-    /// O(n) in the size of `tasks` and `openAsks`; fine for UDF workloads.
+    /// Cancels the effect or request registered under `id`, if any.
+    /// O(n) in the size of `inFlight`; fine for UDF workloads.
     /// Logs on miss so typo'd ids and stale cancels don't silently no-op.
     private func cancel(id: AnyHashable) {
-        for (key, entry) in tasks where entry.id == id {
-            tasks.removeValue(forKey: key)
-            entry.task.cancel()
+        guard let entry = inFlight.first(where: { $0.value.id == id }) else {
+            logger.info("\(self.name): cancel miss for id \(String(describing: id))")
             return
         }
-        for (key, ask) in openAsks where ask.id == id {
-            openAsks.removeValue(forKey: key)
-            ask.reply?.cancel()
-            return
-        }
-        logger.info("\(self.name): cancel miss for id \(String(describing: id))")
+        inFlight.removeValue(forKey: entry.key)
+        entry.value.cancel()
     }
 }
 

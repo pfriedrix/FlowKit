@@ -232,7 +232,7 @@ struct EventTests {
         try await Task.sleep(nanoseconds: 200_000_000)
 
         #expect(store.state.items == [], "A cancelled effect must not deliver its event")
-        #expect(store.tasks.isEmpty)
+        #expect(store.inFlight.isEmpty)
     }
 
     @Test func `State is saved after an event as well as after an action`() {
@@ -355,7 +355,7 @@ struct EventTests {
         store.send(.pingTapped)
 
         try await waitForStateChange(timeout: 5.0) { pings.withLock { $0 } == 1 }
-        try await waitForStateChange(timeout: 5.0) { store.tasks.isEmpty }
+        try await waitForStateChange(timeout: 5.0) { store.inFlight.isEmpty }
         #expect(store.state == EventlessReducer.State())
     }
 }

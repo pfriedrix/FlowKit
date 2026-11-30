@@ -122,7 +122,7 @@ struct AskTests {
         recorder.replies[0].answer(7)
 
         #expect(store.state.answers == [.answered(7)])
-        #expect(store.openAsks.isEmpty)
+        #expect(store.inFlight.isEmpty)
     }
 
     @Test func `Only the first answer counts`() {
@@ -163,7 +163,7 @@ struct AskTests {
         store.send(.pickTapped)
 
         #expect(store.state.answers == [.unanswered])
-        #expect(store.openAsks.isEmpty)
+        #expect(store.inFlight.isEmpty)
     }
 
     @Test func `Ask(using:) with a released store gives unanswered`() {
@@ -251,7 +251,7 @@ struct AskTests {
 
         #expect(recorder.entries == ["start", "end after []"])
         #expect(store.state.answers.isEmpty)
-        #expect(store.openAsks.isEmpty)
+        #expect(store.inFlight.isEmpty)
     }
 
     @Test func `cancelInFlight cancels the unfinished ask before the new one starts`() {
@@ -279,7 +279,7 @@ struct AskTests {
         store.send(.pickTapped)
 
         #expect(store.state.answers == [.answered(4)])
-        #expect(store.openAsks.isEmpty)
+        #expect(store.inFlight.isEmpty)
     }
 
     @Test func `Ask.answer answers at once and Ask.decline gives unanswered at once`() {

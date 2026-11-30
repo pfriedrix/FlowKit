@@ -101,12 +101,12 @@ struct Asking<R: Reducer> {
     var cancelInFlight = false
 
     /// Makes the reply, which hands the event for its answer and the answer's description
-    /// to `deliver`, and the call that starts the handler with it. The store keeps the
-    /// reply before the handler starts, so an answer given at once finds it.
+    /// to `deliver`. Returns the call that cancels the request and the call that starts
+    /// the handler; the store registers the request in between.
     let open: @MainActor @Sendable (
         _ requests: R.Requests,
         _ deliver: @escaping @MainActor (R.Event, String) -> Void
-    ) -> (reply: any OpenRequest, start: @MainActor () -> Void)
+    ) -> (cancel: @MainActor () -> Void, start: @MainActor () -> Void)
 
     /// The event for an answer, or `nil` when the answer is of another type.
     let event: @Sendable (Any) -> R.Event?
@@ -121,7 +121,8 @@ struct Asking<R: Reducer> {
         self.input = input
         self.open = { requests, deliver in
             let reply = Reply<Value> { answer in deliver(then(answer), String(describing: answer)) }
-            return (reply, { start(requests, reply) })
+            // Cancelling holds the reply weakly: one that nobody else holds ends as `.unanswered`.
+            return ({ [weak reply] in reply?.cancel() }, { start(requests, reply) })
         }
         self.event = { answer in (answer as? Answer<Value>).map(then) }
     }

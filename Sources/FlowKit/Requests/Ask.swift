@@ -216,7 +216,7 @@ public final class Reply<Value: Sendable>: Sendable {
     }
 }
 
-extension Reply: OpenRequest {
+extension Reply {
     /// The store that asked stopped waiting: drops the answer and runs `end` or `onCancel`.
     func cancel() {
         guard !hasEnded else { return }
@@ -228,11 +228,4 @@ extension Reply: OpenRequest {
         runEnd()
         cancelled?()
     }
-}
-
-/// A request a store waits an answer for, which the store can cancel.
-@MainActor
-protocol OpenRequest: AnyObject {
-    /// Stops waiting: a late answer is dropped.
-    func cancel()
 }
