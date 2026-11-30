@@ -1,12 +1,14 @@
 extension EffectOf {
     /// Marks this effect as cancellable by a unique identifier.
     ///
-    /// Embeds the `id` into the `.run` operation as metadata. When the store handles
-    /// the effect it inserts the running task into its MainActor-isolated task registry
-    /// synchronously, guaranteeing register/cancel ordering with any subsequent
+    /// Embeds the `id` into the `.run` or `.ask` operation as metadata. When the store
+    /// handles the effect it registers the running task or the open request synchronously
+    /// on MainActor, guaranteeing register/cancel ordering with any subsequent
     /// `.cancel(id:)` dispatched in the same `send` chain.
     ///
-    /// Only applies to `.run` effects; other operations are returned unchanged.
+    /// Only applies to `.run` and `.ask` effects; other operations are returned unchanged.
+    /// Cancelling an `.ask` stops waiting for its answer: a late answer is dropped, and the
+    /// reply runs its `end` or `onCancel`.
     ///
     /// - Note: For cancellation to actually stop work, `operation` must be cancellation-aware
     ///   (use `try await Task.sleep`, `try Task.checkCancellation()`, or other APIs that
@@ -29,12 +31,17 @@ extension EffectOf {
                 ),
                 animation: self.animation
             )
+        case var .ask(asking):
+            asking.cancellationId = AnyHashable(id)
+            asking.cancelInFlight = cancelInFlight
+            return Self(operation: .ask(asking), animation: self.animation)
         case .none, .send, .merge, .cancel, .perform, .combine:
             return self
         }
     }
 
-    /// Returns an effect that cancels any in-flight cancellable task registered with `id`.
+    /// Returns an effect that cancels the in-flight cancellable task or open request
+    /// registered with `id`.
     ///
     /// The returned effect is pure data; the actual cancellation is performed synchronously
     /// by the store when the effect is handled, on the same isolation as the enclosing

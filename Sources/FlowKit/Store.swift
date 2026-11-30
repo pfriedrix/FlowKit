@@ -79,6 +79,23 @@ final public class Store<R: Reducer> {
     /// created the store.
     let requests: R.Requests
 
+    /// A request of this store waiting for its answer. The reply is held weakly: one that
+    /// nobody else holds ends as `.unanswered`.
+    struct OpenAsk {
+        let id: AnyHashable?
+        weak var reply: (any OpenRequest)?
+    }
+
+    /// The requests this store is waiting answers for. Keyed by a fresh `UUID`, so an
+    /// answer finds its entry; `.cancel(id:)` and `cancelInFlight` scan values by `id`.
+    @ObservationIgnored
+    private(set) var openAsks: [UUID: OpenAsk] = [:]
+
+    /// Run once when the store is closed or released, so the replies bound to it end as
+    /// `.unanswered`.
+    @ObservationIgnored
+    private var goneHandlers: [UUID: @MainActor () -> Void] = [:]
+
     /// Initializes the store with an initial state, a reducer, and a handler for each
     /// operation in the reducer's ``Reducer/Requests``.
     ///
@@ -123,18 +140,44 @@ final public class Store<R: Reducer> {
         guard !isClosed else { return }
         isClosed = true
         cancelAll()
+        reportGone()
         logger.info("\(name): store closed")
     }
 
     /// Cancels the store's in-flight effects once nothing holds the store any more.
     isolated deinit {
         cancelAll()
+        reportGone()
     }
 
-    /// Cancels every in-flight effect and empties the registry.
+    /// Cancels every in-flight effect and stops waiting for every open request.
     private func cancelAll() {
         for entry in tasks.values { entry.task.cancel() }
         tasks.removeAll()
+        let asks = openAsks.values
+        openAsks.removeAll()
+        for ask in asks { ask.reply?.cancel() }
+    }
+
+    /// Tells the replies bound to this store that it is gone.
+    private func reportGone() {
+        let handlers = goneHandlers.values
+        goneHandlers.removeAll()
+        for handler in handlers { handler() }
+    }
+
+    /// Runs `handler` once when the store is closed or released, for ``Reply/bind(to:start:end:)``.
+    ///
+    /// - Returns: A token for ``stopWhenGone(_:)``.
+    func whenGone(_ handler: @escaping @MainActor () -> Void) -> UUID {
+        let token = UUID()
+        goneHandlers[token] = handler
+        return token
+    }
+
+    /// Forgets a handler given to ``whenGone(_:)``.
+    func stopWhenGone(_ token: UUID) {
+        goneHandlers.removeValue(forKey: token)
     }
 
     /// Hands a message to the reducer: an action from `send(_:)`, or whatever one of
@@ -218,7 +261,36 @@ final public class Store<R: Reducer> {
             perform(requests)
         case let .combine(effects):
             for effect in effects { handle(effect) }
+        case let .ask(asking):
+            ask(asking)
         }
+    }
+
+    /// Starts the handler of a request with an answer, and waits for the answer.
+    ///
+    /// The request is registered before the handler starts, so an answer given at once
+    /// finds it and is delivered at once, nested like other synchronous messages.
+    private func ask(_ asking: Asking<R>) {
+        if let id = asking.cancellationId, asking.cancelInFlight { cancel(id: id) }
+        logRequest(asking.operation, asking.input)
+
+        let key = UUID()
+        let operationName = Self.name(of: asking.operation)
+        let (reply, start) = asking.open(requests) { [weak self] event, answer in
+            self?.receive(event, answer: answer, operationName: operationName, key: key)
+        }
+        openAsks[key] = OpenAsk(id: asking.cancellationId, reply: reply)
+
+        RequestNesting.enter(name)
+        defer { RequestNesting.leave() }
+        start()
+    }
+
+    /// Delivers the event for an answer, unless the request was cancelled meanwhile.
+    private func receive(_ event: R.Event, answer: String, operationName: String, key: UUID) {
+        guard openAsks.removeValue(forKey: key) != nil else { return }
+        logger.info("\(name) ← \(operationName): \(answer)")
+        deliver(.event(event))
     }
 
     /// Logs a request as `MemberDetail → close` or `MemberDetail → memberRemoved(42)`.
@@ -285,13 +357,18 @@ final public class Store<R: Reducer> {
         tasks.removeValue(forKey: key)
     }
 
-    /// Cancels the cancellable effect registered under `id`, if any.
-    /// O(n) in the size of `tasks`; fine for UDF workloads.
+    /// Cancels the cancellable effect or open request registered under `id`, if any.
+    /// O(n) in the size of `tasks` and `openAsks`; fine for UDF workloads.
     /// Logs on miss so typo'd ids and stale cancels don't silently no-op.
     private func cancel(id: AnyHashable) {
         for (key, entry) in tasks where entry.id == id {
             tasks.removeValue(forKey: key)
             entry.task.cancel()
+            return
+        }
+        for (key, ask) in openAsks where ask.id == id {
+            openAsks.removeValue(forKey: key)
+            ask.reply?.cancel()
             return
         }
         logger.info("\(self.name): cancel miss for id \(String(describing: id))")

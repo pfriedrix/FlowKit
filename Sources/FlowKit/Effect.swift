@@ -47,6 +47,9 @@ public struct EffectOf<R: Reducer> {
         )
         /// Several effects of one step, handled left to right.
         case combine([EffectOf<R>])
+        /// One of the reducer's ``Reducer/Requests`` with an answer, which comes back as
+        /// one of its events.
+        case ask(Asking<R>)
     }
 
     /// The operation that this effect represents.
@@ -181,6 +184,8 @@ extension EffectOf: Equatable where R.Action: Equatable, R.Event: Equatable {
     ///
     /// `.perform` effects are equal when they name the same operation with equal
     /// input; `.combine` effects when their effects are equal in the same order.
+    /// `.ask` effects compare like `.perform`, and by their cancellation id; what they
+    /// make of the answer is a closure, so it isn't compared.
     public static func == (lhs: EffectOf, rhs: EffectOf) -> Bool {
         switch (lhs.operation, rhs.operation) {
         case (.none, .none):
@@ -197,6 +202,11 @@ extension EffectOf: Equatable where R.Action: Equatable, R.Event: Equatable {
             return lhsOperation == rhsOperation && lhsInput == rhsInput
         case let (.combine(lhsEffects), .combine(rhsEffects)):
             return lhsEffects == rhsEffects
+        case let (.ask(lhs), .ask(rhs)):
+            return lhs.operation == rhs.operation
+                && lhs.input == rhs.input
+                && lhs.cancellationId == rhs.cancellationId
+                && lhs.cancelInFlight == rhs.cancelInFlight
         default:
             return false
         }

@@ -14,9 +14,14 @@ struct EffectEquatableTests {
         struct State: Sendable {}
         typealias Action = TestAction
 
+        enum Event: Equatable, Sendable {
+            case answered(Answer<Int>)
+        }
+
         struct Requests: Sendable {
             var first: Tell<Int>
             var second: Tell<Int>
+            var question: Ask<Int, Int>
         }
 
         func reduce(into state: inout State, _ message: Message) -> Effect {
@@ -131,6 +136,31 @@ struct EffectEquatableTests {
         let empty: EffectOf<TestReducer> = .combine(.none, .none)
         #expect(single == .send(.a))
         #expect(empty.isNone)
+    }
+
+    @Test func `Ask equal when the operation and input match`() {
+        let lhs: EffectOf<TestReducer> = .ask(\.question, 1) { .answered($0) }
+        let rhs: EffectOf<TestReducer> = .ask(\.question, 1) { .answered($0) }
+        #expect(lhs == rhs)
+    }
+
+    @Test func `Ask unequal when inputs differ`() {
+        let lhs: EffectOf<TestReducer> = .ask(\.question, 1) { .answered($0) }
+        let rhs: EffectOf<TestReducer> = .ask(\.question, 2) { .answered($0) }
+        #expect(lhs != rhs)
+    }
+
+    @Test func `Ask unequal when cancellation ids differ`() {
+        let lhs: EffectOf<TestReducer> = .ask(\.question, 1) { .answered($0) }.cancellable(id: "one")
+        let rhs: EffectOf<TestReducer> = .ask(\.question, 1) { .answered($0) }.cancellable(id: "two")
+        #expect(lhs != rhs)
+        #expect(lhs == .ask(\.question, 1) { .answered($0) }.cancellable(id: "one"))
+    }
+
+    @Test func `Ask is unequal to perform`() {
+        let ask: EffectOf<TestReducer> = .ask(\.question, 1) { .answered($0) }
+        let perform: EffectOf<TestReducer> = .perform(\.first, 1)
+        #expect(ask != perform)
     }
 
     @Test func `Different cases are unequal`() {
