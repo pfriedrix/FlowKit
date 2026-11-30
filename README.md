@@ -205,10 +205,12 @@ This restores from `persistence.load()` if available, otherwise starts from `def
 ```swift
 public protocol Persistence<State>: Sendable {
     associatedtype State
-    func load() -> State?
-    func save(_ state: State)
+    func load() throws -> State?
+    func save(_ state: State) throws
 }
 ```
+
+An error either one throws goes to the store's [trace](#logging), as `.loadFailed` or `.saveFailed`; a store whose load failed starts from `default`. A type that can't fail may leave out `throws`.
 
 FlowKit ships two:
 
@@ -223,14 +225,13 @@ For another backing store (Keychain, files, SwiftData…) conform a small type t
 struct FilePersistence<State: Codable>: Persistence {
     let url: URL
 
-    func load() -> State? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(State.self, from: data)
+    func load() throws -> State? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try JSONDecoder().decode(State.self, from: Data(contentsOf: url))
     }
 
-    func save(_ state: State) {
-        guard let data = try? JSONEncoder().encode(state) else { return }
-        try? data.write(to: url, options: .atomic)
+    func save(_ state: State) throws {
+        try JSONEncoder().encode(state).write(to: url, options: .atomic)
     }
 }
 ```
@@ -419,19 +420,75 @@ Button("Clear") {
 
 ## Logging
 
-FlowKit logs every action, every event and each resolved state through `os.Logger` (subsystem `flow-kit`, category `store-events`). Configure verbosity and action formatting at process start:
+A store reports what it does to a `Trace`: every action and event with the state it left, every request and answer, a cancel, its release, and what went wrong. The code that creates the store picks who reads it, as it picks the persistence and the requests. Without a `trace:`, it is `.os`, the system log:
 
 ```swift
-import os
-import FlowKit
-
-Logger.logLevel = .info          // .debug | .info | .error | .fault
-Logger.formatStyle = .short      // .full | .short | .abbreviated
+let detail = Store(initial: .init(), reducer: MemberDetailReducer(), requests: requests)   // trace: .os
+let clock = Store(initial: .init(), reducer: ClockReducer(), trace: .ignore)              // too noisy to log
 ```
 
-Both properties are thread-safe.
+### The system log
 
-Requests are logged with the operation's name: `MemberDetailReducer → close`, `MemberDetailReducer → memberRemoved(42)`, and an answer as `MemberDetailReducer ← pickCircle: answered(7)`. In debug builds, requests nested more than 64 deep are logged as a fault: a handler sends to a store whose reducer asks back, most likely in a cycle.
+`.os` writes under subsystem `flow-kit`, with the reducer's name as the category, so one reducer's stores can be filtered in Console (`category == "MemberDetailReducer"`). Each line starts with the store's number, which tells apart two stores of one reducer:
+
+```
+#2 action load(id: 42)
+#2 state State(member: nil, isLoading: true)
+#2 → pickCircle
+#2 ← pickCircle: answered(7)
+#2 a .run effect threw and has no catch: URLError(.notConnectedToInternet)
+```
+
+| Entry | Level |
+|---|---|
+| an action or event, a request, an answer | info |
+| the state after the reducer, created, cancelled, released | debug |
+| a problem | error; a cycle of requests is a fault |
+
+Names (actions, events, operations) are public. Data (payloads, state, errors) is private: outside the debugger, such as in Console on a device or in a sysdiagnose, `#2 action load(<private>)`. For an internal build, `.os(payloads: .public)` shows the data everywhere; it may be a person's. Which levels are kept is the system's to decide, such as the level filter in Xcode's console; what it doesn't keep isn't formatted, except the name of each action and event.
+
+### Your own reader
+
+A trace is a closure that gets each entry and the store's id (`MemberDetailReducer#2`), on the main actor, in the order the store did things. `.combine` hands entries to several:
+
+```swift
+extension Trace {
+    static var app: Self {
+        .combine(.os, Trace { entry, store in
+            if case let .problem(problem) = entry {
+                crashReporter.breadcrumb("\(store): \(problem)")
+            }
+        })
+    }
+}
+
+let detail = Store(initial: .init(), reducer: MemberDetailReducer(), requests: requests, trace: .app)
+```
+
+The entries are typed by the reducer, so a test can check what a store did:
+
+```swift
+@MainActor final class Problems { var all: [Trace<LoaderReducer>.Problem] = [] }
+
+let problems = Problems()
+let store = Store(initial: .init(), reducer: LoaderReducer(api: .failing), trace: Trace { entry, _ in
+    if case let .problem(problem) = entry { problems.all.append(problem) }
+})
+store.send(.refreshTapped)
+try await waitForStateChange(timeout: 5) { !problems.all.isEmpty }
+```
+
+### Problems
+
+| Problem | When |
+|---|---|
+| `.effectFailed(error)` | a `.run` threw, has no `catch`, and wasn't cancelled |
+| `.handlerStoreGone(operation)` | a request's handler didn't run: a store it reaches through `using:` or `.send(to:)` is gone |
+| `.replyAfterEnd(operation)` | a reply was answered or bound after its request had ended, but not cancelled |
+| `.requestsTooDeep(limit:)` | requests are nested more than 64 deep, most likely a cycle: a handler sends to a store whose reducer performs a request back |
+| `.loadFailed(error)`, `.saveFailed(error)` | the store's `Persistence` threw |
+
+A `.cancel(id:)` that finds nothing in flight is an entry, not a problem: `.cancelled(id:found: false)`. The effect may have finished already.
 
 ## Testing
 
@@ -585,6 +642,18 @@ A reducer that reached no other store keeps `Store(initial:reducer:)`.
 One thing behaves differently. `.send(\.cartStore, action:)` delivered the action while `reduce` was still running, before this store's new state was in place. A request's handler runs after. See [Talking to another store](#talking-to-another-store).
 
 The package no longer depends on swift-syntax.
+
+### Logging
+
+`Logger`, `Logger.logLevel`, `Logger.formatStyle` and `ActionFormatter` are removed. A store reports to the `Trace` it was created with; see [Logging](#logging).
+
+| Before | After |
+|---|---|
+| `Logger.logLevel = .error` at app start | the level filter of Xcode's console or Console; `trace: .ignore` for a store too noisy to log |
+| `Logger.formatStyle = .abbreviated` | outside the debugger only names show; `trace: .os(payloads: .public)` shows data everywhere |
+| a filter on category `store-events` | subsystem `flow-kit`, category = the reducer's name |
+
+`Persistence.load()` and `save(_:)` are now `throws`, so a failure reaches the store's trace. A conforming type that doesn't throw still conforms. A direct call to `UserDefaultsPersistence.load()` or `save(_:)` needs `try`.
 
 ### Bindings
 
