@@ -15,13 +15,13 @@ extension EffectOf {
             return Self(
                 operation: .run(
                     priority: priority,
-                    cancellationId: AnyHashable(id),
+                    cancellationId: id,
                     cancelInFlight: cancelInFlight,
                     operation: operation
                 )
             )
         case var .ask(asking):
-            asking.cancellationId = AnyHashable(id)
+            asking.cancellationId = id
             asking.cancelInFlight = cancelInFlight
             return Self(operation: .ask(asking))
         case .none, .send, .merge, .cancel, .perform, .combine:
@@ -37,6 +37,6 @@ extension EffectOf {
     /// `send`. This guarantees that if a matching `.cancellable(id:)` was dispatched in the
     /// preceding `send`, the cancel will observe its registration.
     public static func cancel(id: some Hashable & Sendable) -> Self {
-        Self(operation: .cancel(AnyHashable(id)))
+        Self(operation: .cancel(id))
     }
 }

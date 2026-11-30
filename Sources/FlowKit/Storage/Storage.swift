@@ -9,22 +9,41 @@ extension Store {
     /// from it; otherwise it starts from the provided `default` state and immediately saves that
     /// to `persistence` for future sessions. After every action the new state is saved on a per-store
     /// serial background queue, so saving stays off the main actor and keeps the order of actions.
+    ///
+    /// A load or save that throws is reported to `trace` as ``Trace/Problem/loadFailed(_:)`` or
+    /// ``Trace/Problem/saveFailed(_:)``; a store whose load failed starts from `default`.
     public convenience init(
         reducer: R,
         default state: State,
         persistence: some Persistence<State>,
-        requests: R.Requests
+        requests: R.Requests,
+        trace: Trace<R> = .os
     ) {
-        let restored = persistence.load()
-        self.init(initial: restored ?? state, reducer: reducer, requests: requests)
-        let queue = DispatchQueue(label: "flowkit.\(name).save", qos: .background)
-        willSave = { snapshot in queue.async { persistence.save(snapshot) } }
+        let loaded = Result { try persistence.load() }
+        let restored = try? loaded.get()
+        self.init(initial: restored ?? state, reducer: reducer, requests: requests, trace: trace)
+        if case let .failure(error) = loaded {
+            record(.problem(.loadFailed(error)))
+        }
 
-        if let _ = restored {
-            logger.info("\(name): state restored from storage")
-        } else {
-            logger.info("\(name): using default state")
-            persistence.save(self.state)
+        let queue = DispatchQueue(label: "flowkit.\(id).save", qos: .background)
+        let storeID = id
+        willSave = { snapshot in
+            queue.async {
+                do {
+                    try persistence.save(snapshot)
+                } catch {
+                    Task { @MainActor in trace.record(.problem(.saveFailed(error)), storeID) }
+                }
+            }
+        }
+
+        if restored == nil {
+            do {
+                try persistence.save(self.state)
+            } catch {
+                record(.problem(.saveFailed(error)))
+            }
         }
     }
 }
@@ -32,8 +51,13 @@ extension Store {
 extension Store where R.Requests == Standalone {
     /// Creates a store that restores its state from `persistence` and saves it there
     /// after every action, for a reducer that needs nothing from other stores.
-    public convenience init(reducer: R, default state: State, persistence: some Persistence<State>) {
-        self.init(reducer: reducer, default: state, persistence: persistence, requests: Standalone())
+    public convenience init(
+        reducer: R,
+        default state: State,
+        persistence: some Persistence<State>,
+        trace: Trace<R> = .os
+    ) {
+        self.init(reducer: reducer, default: state, persistence: persistence, requests: Standalone(), trace: trace)
     }
 }
 

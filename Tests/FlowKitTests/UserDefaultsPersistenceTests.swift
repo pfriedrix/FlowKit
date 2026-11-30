@@ -83,54 +83,54 @@ final class UserDefaultsPersistenceTests {
 
     // MARK: - Persistence on its own
 
-    @Test func `Load returns what was saved`() {
+    @Test func `Load returns what was saved`() throws {
         let persistence = UserDefaultsPersistence<CounterState>(defaults, key: key("counter"))
 
-        persistence.save(CounterState(value: 7))
+        try persistence.save(CounterState(value: 7))
 
-        #expect(persistence.load() == CounterState(value: 7))
+        #expect(try persistence.load() == CounterState(value: 7))
     }
 
-    @Test func `Load returns nil when nothing was saved`() {
+    @Test func `Load returns nil when nothing was saved`() throws {
         let persistence = UserDefaultsPersistence<CounterState>(defaults, key: key("counter"))
 
-        #expect(persistence.load() == nil)
+        #expect(try persistence.load() == nil)
     }
 
-    /// `load()` must return nil on decode failure, but must NOT delete the saved
+    /// `load()` must throw on decode failure, but must NOT delete the saved
     /// data: decode failure is a normal consequence of type evolution, and
     /// silently wiping the data would make migration impossible.
-    @Test func `Load returns nil but keeps data that fails to decode`() {
+    @Test func `Load throws but keeps data that fails to decode`() {
         let corrupted = Data("This is not JSON".utf8)
         defaults.set(corrupted, forKey: key("counter"))
         let persistence = UserDefaultsPersistence<CounterState>(defaults, key: key("counter"))
 
-        #expect(persistence.load() == nil)
+        #expect(throws: DecodingError.self) { try persistence.load() }
 
         #expect(defaults.data(forKey: key("counter")) == corrupted)
     }
 
-    /// `save(_:)` must handle encoder failures without crashing, and must NOT
-    /// clobber previously saved, valid data when encoding throws.
-    @Test func `Save keeps previous data when encoding fails`() {
+    /// `save(_:)` must throw when encoding fails, and must NOT clobber
+    /// previously saved, valid data.
+    @Test func `Save throws and keeps previous data when encoding fails`() {
         let previous = Data("previous valid blob".utf8)
         defaults.set(previous, forKey: key("failing"))
         let persistence = UserDefaultsPersistence<FailingToEncodeState>(defaults, key: key("failing"))
 
-        persistence.save(FailingToEncodeState())
+        #expect(throws: (any Error).self) { try persistence.save(FailingToEncodeState()) }
 
         #expect(defaults.data(forKey: key("failing")) == previous)
     }
 
-    @Test func `Different keys do not see each other`() {
+    @Test func `Different keys do not see each other`() throws {
         let first = UserDefaultsPersistence<CounterState>(defaults, key: key("first"))
         let second = UserDefaultsPersistence<CounterState>(defaults, key: key("second"))
 
-        first.save(CounterState(value: 1))
-        second.save(CounterState(value: 2))
+        try first.save(CounterState(value: 1))
+        try second.save(CounterState(value: 2))
 
-        #expect(first.load() == CounterState(value: 1))
-        #expect(second.load() == CounterState(value: 2))
+        #expect(try first.load() == CounterState(value: 1))
+        #expect(try second.load() == CounterState(value: 2))
     }
 
     // MARK: - Persistence behind a store
@@ -140,7 +140,7 @@ final class UserDefaultsPersistenceTests {
         let first = Store(reducer: DefaultsCounterReducer(), default: CounterState(), persistence: persistence)
         first.send(.increment)
         first.send(.increment)
-        try await waitForStateChange(timeout: 5.0) { persistence.load()?.value == 2 }
+        try await waitForStateChange(timeout: 5.0) { (try? persistence.load())?.value == 2 }
 
         let second = Store(
             reducer: DefaultsCounterReducer(),
@@ -174,10 +174,10 @@ final class UserDefaultsPersistenceTests {
         second.send(.increment)
 
         try await waitForStateChange(timeout: 5.0) {
-            firstPersistence.load()?.value == 1 && secondPersistence.load()?.value == 102
+            (try? firstPersistence.load())?.value == 1 && (try? secondPersistence.load())?.value == 102
         }
-        #expect(firstPersistence.load()?.value == 1)
-        #expect(secondPersistence.load()?.value == 102)
+        #expect(try firstPersistence.load()?.value == 1)
+        #expect(try secondPersistence.load()?.value == 102)
     }
 
     /// The key is chosen by whoever creates the store, so a state type can be
@@ -186,7 +186,7 @@ final class UserDefaultsPersistenceTests {
         let persistence = UserDefaultsPersistence<CounterState>(defaults, key: key("counter"))
         let original = Store(reducer: DefaultsCounterReducer(), default: CounterState(), persistence: persistence)
         original.send(.increment)
-        try await waitForStateChange(timeout: 5.0) { persistence.load()?.value == 1 }
+        try await waitForStateChange(timeout: 5.0) { (try? persistence.load())?.value == 1 }
 
         let renamed = Store(
             reducer: RenamedCounterReducer(),
@@ -202,7 +202,7 @@ final class UserDefaultsPersistenceTests {
         let store = Store(reducer: DefaultsCounterReducer(), default: CounterState(), persistence: persistence)
 
         store.send(.increment)
-        try await waitForStateChange(timeout: 5.0) { persistence.load()?.value == 1 }
+        try await waitForStateChange(timeout: 5.0) { (try? persistence.load())?.value == 1 }
 
         #expect(UserDefaults.standard.object(forKey: key("counter")) == nil)
     }

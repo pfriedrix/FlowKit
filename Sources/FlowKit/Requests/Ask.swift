@@ -38,32 +38,34 @@
 /// }
 /// ```
 public struct Ask<Input: Sendable, Value: Sendable>: Sendable {
-    let start: @MainActor @Sendable (Input, Reply<Value>) -> Void
+    let start: @MainActor @Sendable (Input, Reply<Value>) -> HandlerOutcome
 
     /// A handler that runs `start` with the operation's input and the reply to answer through.
     ///
     /// Reach other stores through ``init(using:start:)``, which holds them weakly. A store
     /// used here directly is held strongly, as in ``Tell/init(_:)``.
     public init(_ start: @escaping @MainActor @Sendable (Input, Reply<Value>) -> Void) {
-        self.start = start
+        self.start = { input, reply in
+            start(input, reply)
+            return .ran
+        }
     }
 
     /// A handler that gets `stores` as parameters, after the operation's input and the reply.
     ///
     /// The stores are held weakly. If any of them is gone when the operation comes, the
-    /// handler doesn't run and the answer is ``Answer/unanswered``.
+    /// handler doesn't run, the store that asked reports
+    /// ``Trace/Problem/handlerStoreGone(_:)``, and the answer is ``Answer/unanswered``.
     public init<each S: Reducer>(
         using stores: repeat Store<each S>,
         start: @escaping @MainActor @Sendable (Input, Reply<Value>, repeat Store<each S>) -> Void
     ) {
         let boxes = (repeat WeakBox(each stores))
         self.start = { input, reply in
-            guard let alive = try? (repeat (each boxes).unwrap()) else {
-                Logger.shared.info("a request was not answered: a store its handler uses is gone")
-                reply.decline()
-                return
-            }
+            // The store that asked reports it, then declines.
+            guard let alive = try? (repeat (each boxes).unwrap()) else { return .storeGone }
             start(input, reply, repeat each alive)
+            return .ran
         }
     }
 
@@ -92,8 +94,9 @@ extension Answer: Hashable where Value: Hashable {}
 
 /// What the handler of an ``Ask`` answers through.
 ///
-/// One answer counts: the first one. A later answer is ignored and logged. The answer
-/// reaches the store that asked as one of its events.
+/// One answer counts: the first one. A later answer is ignored, and the store that asked
+/// reports ``Trace/Problem/replyAfterEnd(_:)``. The answer reaches the store that asked as
+/// one of its events.
 ///
 /// A request ends in exactly one way:
 /// - an answer, through ``answer(_:)`` or ``tell``;
@@ -118,8 +121,15 @@ public final class Reply<Value: Sendable>: Sendable {
 
     private var cancelled: (@MainActor () -> Void)?
 
-    init(deliver: @escaping @MainActor (Answer<Value>) -> Void) {
+    /// Reports an answer or a bind after the request ended, unless it was cancelled.
+    private let usedAfterEnd: @MainActor () -> Void
+
+    init(
+        deliver: @escaping @MainActor (Answer<Value>) -> Void,
+        usedAfterEnd: @escaping @MainActor () -> Void
+    ) {
         self.deliver = deliver
+        self.usedAfterEnd = usedAfterEnd
     }
 
     /// Answers the request with `value`. Only the first answer counts.
@@ -142,14 +152,16 @@ public final class Reply<Value: Sendable>: Sendable {
     /// released before answering, the answer is ``Answer/unanswered`` and `end` doesn't
     /// run: the store is gone already, such as a sheet swiped away.
     ///
-    /// Bind a reply once, before it ends. A reply that has ended doesn't run `start`.
+    /// Bind a reply once, before it ends. A reply that has ended doesn't run `start`, and
+    /// unless the request was cancelled, the store that asked reports
+    /// ``Trace/Problem/replyAfterEnd(_:)``.
     public func bind<Other: Reducer>(
         to store: Store<Other>,
         start: @MainActor (Store<Other>) -> Void,
         end: @escaping @MainActor (Store<Other>) -> Void
     ) {
         guard !hasEnded else {
-            Logger.shared.info("a reply was bound after its request ended; nothing was shown")
+            if !wasCancelled { usedAfterEnd() }
             return
         }
         unbind?()
@@ -183,7 +195,7 @@ public final class Reply<Value: Sendable>: Sendable {
 
     private func finish(_ answer: Answer<Value>) {
         guard !hasEnded else {
-            Logger.shared.info("a request has ended already; ignored \(String(describing: answer))")
+            if !wasCancelled { usedAfterEnd() }
             return
         }
         hasEnded = true

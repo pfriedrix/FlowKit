@@ -1,15 +1,10 @@
-import os
 import Testing
 @testable import FlowKit
 
 @MainActor
 struct StoreTests {
     var store: Store<TestReducer> = Store(initial: TestReducer.State(), reducer: TestReducer())
-    
-    init() {
-        Logger.logLevel = .info
-    }
-    
+
     // Test 1: Ensure the store initializes with the correct initial state.
     @Test func `Initial state`() {
         #expect(store.state.count == 0)

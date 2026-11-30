@@ -22,17 +22,16 @@ final public class Store<R: Reducer> {
     /// The current state of the store.
     ///
     /// Read-only outside the store: the only way to change it is `send(_:)`,
-    /// which runs the reducer, fires the save hook, and logs the action.
+    /// which runs the reducer, fires the save hook, and reports the action to the trace.
     public private(set) var state: State
 
     let reducer: R
 
-    let logger = Logger.shared
+    /// Who reads what the store did, given where it was created.
+    let trace: Trace<R>
 
-    nonisolated var name: String {
-        let full = String(describing: R.self)
-        return full.components(separatedBy: ".").last ?? full
-    }
+    /// Which store this is, in the entries of its trace.
+    let id: StoreID
 
     /// Internal hook wired by the `Persistence` integration in `Storage.swift`.
     /// Invoked synchronously on MainActor after every successful reduce.
@@ -47,7 +46,7 @@ final public class Store<R: Reducer> {
     /// the one given to `.cancellable(id:)`, which `.cancel(id:)` and `cancelInFlight`
     /// look up.
     struct InFlight {
-        let id: AnyHashable?
+        let id: (any Hashable & Sendable)?
         let cancel: @MainActor () -> Void
     }
 
@@ -61,13 +60,15 @@ final public class Store<R: Reducer> {
     @ObservationIgnored
     private var goneHandlers: [UUID: @MainActor () -> Void] = [:]
 
-    /// Initializes the store with an initial state, a reducer, and a handler for each
-    /// operation in the reducer's ``Reducer/Requests``.
-    public init(initial: State, reducer: R, requests: R.Requests) {
+    /// Initializes the store with an initial state, a reducer, a handler for each
+    /// operation in the reducer's ``Reducer/Requests``, and who reads what the store does.
+    public init(initial: State, reducer: R, requests: R.Requests, trace: Trace<R> = .os) {
         self.state = initial
         self.reducer = reducer
         self.requests = requests
-        logger.info("\(name): store initialized")
+        self.trace = trace
+        self.id = StoreNumbers.next(for: R.self)
+        record(.created(initial))
     }
 
     /// Sends an action to the store, triggering a state update.
@@ -78,6 +79,7 @@ final public class Store<R: Reducer> {
     /// Once nothing holds the store any more: cancels its in-flight effects and the
     /// requests it waits answers for, and ends the replies bound to it as `.unanswered`.
     isolated deinit {
+        record(.released)
         for work in inFlight.values { work.cancel() }
         for handler in goneHandlers.values { handler() }
     }
@@ -102,13 +104,13 @@ final public class Store<R: Reducer> {
     /// effect did, so only the store may deliver it. Code outside the store sends
     /// actions through `send(_:)`.
     func deliver(_ message: R.Message) {
-        logger.action("\(name).\(payload(of: message))")
         dispatch(state, message)
     }
 
     private func dispatch(_ state: State, _ message: R.Message) {
         let result = resolve(state, message)
         self.state = result.state
+        record(.received(message, state: result.state))
         willSave?(result.state)
         handle(result.effect)
     }
@@ -116,15 +118,18 @@ final public class Store<R: Reducer> {
     func resolve(_ state: State, _ message: R.Message) -> Resolution<R> {
         var currentState = state
         let effect = reducer.reduce(into: &currentState, message)
-        logger.info("\(name): resolve `\(payload(of: message))`: \(currentState)")
         return Resolution(state: currentState, effect: effect)
     }
 
-    /// The action or event a message carries, for logging.
-    private func payload(of message: R.Message) -> Any {
-        switch message {
-        case let .action(action): action
-        case let .event(event): event
+    /// Hands `entry` to the store's trace.
+    func record(_ entry: Trace<R>.Entry) {
+        trace.record(entry, id)
+    }
+
+    /// Counts one more level of nested requests, and reports a likely cycle.
+    private func enterRequest() {
+        if RequestNesting.enter() {
+            record(.problem(.requestsTooDeep(limit: RequestNesting.limit)))
         }
     }
 
@@ -144,12 +149,14 @@ final public class Store<R: Reducer> {
                 operation: operation
             )
         case let .cancel(id):
-            cancel(id: id)
+            cancel(id: id, reports: true)
         case let .perform(operation, input, perform):
-            logRequest(operation, input)
-            RequestNesting.enter(name)
+            record(.performed(operation, input: input))
+            enterRequest()
             defer { RequestNesting.leave() }
-            perform(requests)
+            if perform(requests) == .storeGone {
+                record(.problem(.handlerStoreGone(operation)))
+            }
         case let .combine(effects):
             for effect in effects { handle(effect) }
         case let .ask(asking):
@@ -162,45 +169,39 @@ final public class Store<R: Reducer> {
     /// The request is registered before the handler starts, so an answer given at once
     /// removes its entry and is delivered at once, nested like other synchronous messages.
     private func ask(_ asking: Asking<R>) {
-        if let id = asking.cancellationId, asking.cancelInFlight { cancel(id: id) }
-        logRequest(asking.operation, asking.input)
+        if let id = asking.cancellationId, asking.cancelInFlight { cancel(id: id, reports: false) }
+        record(.asked(asking.operation, input: asking.input))
 
         let key = UUID()
-        let operationName = Self.name(of: asking.operation)
-        let (cancel, start) = asking.open(requests) { [weak self] event, answer in
-            self?.receive(event, answer: answer, operationName: operationName, key: key)
-        }
+        let operation = asking.operation
+        // A problem with the reply is reported even once the store is gone, as a failed
+        // `.run` is: the trace and the id are held, not the store.
+        let (trace, storeID) = (self.trace, self.id)
+        let (cancel, start) = asking.open(
+            requests,
+            { [weak self] event, answer in
+                self?.receive(event, answer: answer, operation: operation, key: key)
+            },
+            { problem in trace.record(.problem(problem), storeID) }
+        )
         inFlight[key] = InFlight(id: asking.cancellationId, cancel: cancel)
 
-        RequestNesting.enter(name)
+        enterRequest()
         defer { RequestNesting.leave() }
         start()
     }
 
     /// Delivers the event for an answer. A cancelled request gives none: its reply drops
     /// the answer.
-    private func receive(_ event: R.Event, answer: String, operationName: String, key: UUID) {
+    private func receive(
+        _ event: R.Event,
+        answer: Answer<any Sendable>,
+        operation: any PartialKeyPath<R.Requests> & Sendable,
+        key: UUID
+    ) {
         inFlight.removeValue(forKey: key)
-        logger.info("\(name) ← \(operationName): \(answer)")
+        record(.answered(operation, answer))
         deliver(.event(event))
-    }
-
-    /// Logs a request as `MemberDetail → close` or `MemberDetail → memberRemoved(42)`.
-    private func logRequest(_ operation: AnyKeyPath, _ input: AnyHashable?) {
-        let operationName = Self.name(of: operation)
-        if let input {
-            logger.info("\(name) → \(operationName)(\(String(describing: input.base)))")
-        } else {
-            logger.info("\(name) → \(operationName)")
-        }
-    }
-
-    /// The name of an operation without its root type: `\Requests.navigation.pop`
-    /// becomes `navigation.pop`.
-    nonisolated static func name(of operation: AnyKeyPath) -> String {
-        let full = String(describing: operation)
-        guard let dot = full.firstIndex(of: ".") else { return full }
-        return String(full[full.index(after: dot)...])
     }
 
     /// The single entry point for every `.run` effect, cancellable or not.
@@ -210,12 +211,12 @@ final public class Store<R: Reducer> {
     /// The user's async `operation` runs detached; completion hops back to MainActor
     /// to remove the entry from `inFlight`.
     private func runEffect(
-        id: AnyHashable?,
+        id: (any Hashable & Sendable)?,
         cancelInFlight: Bool,
         priority: TaskPriority?,
-        operation: @escaping @Sendable (Send<R>) async -> Void
+        operation: @escaping @Sendable (Send<R>) async throws -> Void
     ) {
-        if let id, cancelInFlight { cancel(id: id) }
+        if let id, cancelInFlight { cancel(id: id, reports: false) }
 
         let key = UUID()
 
@@ -231,8 +232,15 @@ final public class Store<R: Reducer> {
             }
         }
 
+        // An error is reported through the trace, not the store, so the task doesn't keep
+        // the store alive. A cancelled effect's error isn't a failure: it was stopped.
+        let (trace, storeID) = (self.trace, self.id)
         let task = Task.detached(priority: priority) { [weak self] in
-            await operation(send)
+            do {
+                try await operation(send)
+            } catch where !Task.isCancelled && !(error is CancellationError) {
+                await MainActor.run { trace.record(.problem(.effectFailed(error)), storeID) }
+            } catch {}
             await MainActor.run { self?.finish(key: key) }
         }
 
@@ -247,12 +255,16 @@ final public class Store<R: Reducer> {
 
     /// Cancels the effect or request registered under `id`, if any.
     /// O(n) in the size of `inFlight`; fine for UDF workloads.
-    /// Logs on miss so typo'd ids and stale cancels don't silently no-op.
-    private func cancel(id: AnyHashable) {
-        guard let entry = inFlight.first(where: { $0.value.id == id }) else {
-            logger.info("\(self.name): cancel miss for id \(String(describing: id))")
+    ///
+    /// With `reports`, for ``EffectOf/cancel(id:)``, the trace gets whether anything was
+    /// found, so a typo'd id doesn't go unnoticed. `cancelInFlight` doesn't report: finding
+    /// nothing in flight is its usual case.
+    private func cancel(id: any Hashable & Sendable, reports: Bool) {
+        guard let entry = inFlight.first(where: { same($0.value.id, id) }) else {
+            if reports { record(.cancelled(id: id, found: false)) }
             return
         }
+        if reports { record(.cancelled(id: id, found: true)) }
         inFlight.removeValue(forKey: entry.key)
         entry.value.cancel()
     }
@@ -263,7 +275,7 @@ extension Store where R.Requests == Standalone {
     ///
     /// A reducer that declares ``Reducer/Requests`` has no such initializer: its store
     /// is created with `init(initial:reducer:requests:)`, with a handler for each operation.
-    public convenience init(initial: State, reducer: R) {
-        self.init(initial: initial, reducer: reducer, requests: Standalone())
+    public convenience init(initial: State, reducer: R, trace: Trace<R> = .os) {
+        self.init(initial: initial, reducer: reducer, requests: Standalone(), trace: trace)
     }
 }

@@ -36,7 +36,7 @@ public struct Standalone: Sendable {
 ///
 /// A handler runs on the main actor once the reducer's new state is in place.
 public struct Tell<Input: Sendable>: Sendable {
-    let perform: @MainActor @Sendable (Input) -> Void
+    let perform: @MainActor @Sendable (Input) -> HandlerOutcome
 
     /// A handler that runs `perform` with the operation's input.
     ///
@@ -44,13 +44,21 @@ public struct Tell<Input: Sendable>: Sendable {
     /// them weakly. A store used here directly is held strongly, and two stores
     /// that hold each other this way are never released.
     public init(_ perform: @escaping @MainActor @Sendable (Input) -> Void) {
+        self.perform = { input in
+            perform(input)
+            return .ran
+        }
+    }
+
+    init(outcome perform: @escaping @MainActor @Sendable (Input) -> HandlerOutcome) {
         self.perform = perform
     }
 
     /// A handler that gets `stores` as parameters, after the operation's input.
     ///
     /// The stores are held weakly. If any of them is gone when the operation comes,
-    /// the handler doesn't run and a line is logged.
+    /// the handler doesn't run, and the store that performed it reports
+    /// ``Trace/Problem/handlerStoreGone(_:)``.
     ///
     /// ```swift
     /// close: Tell(using: stack) { _, stack in stack.send(.pop) }
@@ -64,23 +72,26 @@ public struct Tell<Input: Sendable>: Sendable {
     ) {
         let boxes = (repeat WeakBox(each stores))
         self.perform = { input in
-            guard let alive = try? (repeat (each boxes).unwrap()) else {
-                Logger.shared.info("a request was not handled: a store its handler uses is gone")
-                return
-            }
+            guard let alive = try? (repeat (each boxes).unwrap()) else { return .storeGone }
             perform(input, repeat each alive)
+            return .ran
         }
     }
 
     /// A handler that sends `store` the action made from the operation's input.
     ///
-    /// The store is held weakly; once it is gone, the operation does nothing.
+    /// The store is held weakly. Once it is gone, the operation does nothing, and the store
+    /// that performed it reports ``Trace/Problem/handlerStoreGone(_:)``.
     public static func send<Other: Reducer>(
         to store: Store<Other>,
         _ action: @escaping @Sendable (Input) -> Other.Action
     ) -> Self {
         let box = WeakBox(store)
-        return Tell { input in box.value?.send(action(input)) }
+        return Tell(outcome: { input in
+            guard let store = box.value else { return .storeGone }
+            store.send(action(input))
+            return .ran
+        })
     }
 
     /// A handler that does nothing, for tests and previews.
@@ -90,11 +101,17 @@ public struct Tell<Input: Sendable>: Sendable {
 }
 
 extension Tell where Input == Void {
-    /// A handler that sends `store` the given action. The store is held weakly.
+    /// A handler that sends `store` the given action. The store is held weakly, and a gone
+    /// store is reported, as with the `send(to:_:)` that makes the action from the input.
     public static func send<Other: Reducer>(to store: Store<Other>, _ action: Other.Action) -> Self {
-        let box = WeakBox(store)
-        return Tell { _ in box.value?.send(action) }
+        send(to: store) { _ in action }
     }
+}
+
+/// Whether a handler ran. One that reaches other stores doesn't when one of them is gone.
+enum HandlerOutcome {
+    case ran
+    case storeGone
 }
 
 /// Holds an object weakly, so a handler can reach a store without keeping it alive.
