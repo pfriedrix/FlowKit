@@ -19,7 +19,7 @@ extension EffectOf {
     ) -> Self {
         Self(operation: .perform(
             operation: operation,
-            input: AnyHashable(input),
+            input: input,
             perform: { requests in requests[keyPath: operation].perform(input) }
         ))
     }
@@ -47,7 +47,7 @@ extension EffectOf {
         _ input: Input,
         then: @escaping @Sendable (Answer<Value>) -> R.Event
     ) -> Self {
-        Self(operation: .ask(Asking(operation: operation, input: AnyHashable(input), then: then) { requests, reply in
+        Self(operation: .ask(Asking(operation: operation, input: input, then: then) { requests, reply in
             requests[keyPath: operation].start(input, reply)
         }))
     }
@@ -92,37 +92,47 @@ extension EffectOf {
 
 /// An ``EffectOf/ask(_:then:)`` as the store handles it.
 struct Asking<R: Reducer> {
-    /// The operation and its input, for logs and for comparing two effects.
-    let operation: AnyKeyPath
-    let input: AnyHashable?
+    /// The operation and its input, for the trace and for comparing two effects.
+    let operation: any PartialKeyPath<R.Requests> & Sendable
+    let input: (any Hashable & Sendable)?
 
     /// Set by ``EffectOf/cancellable(id:cancelInFlight:)``.
-    var cancellationId: AnyHashable? = nil
+    var cancellationId: (any Hashable & Sendable)? = nil
     var cancelInFlight = false
 
-    /// Makes the reply, which hands the event for its answer and the answer's description
-    /// to `deliver`. Returns the call that cancels the request and the call that starts
-    /// the handler; the store registers the request in between.
+    /// Makes the reply, which hands the event for its answer and the answer to `deliver`,
+    /// and what went wrong with the request to `report`. Returns the call that cancels the
+    /// request and the call that starts the handler; the store registers the request in
+    /// between.
     let open: @MainActor @Sendable (
         _ requests: R.Requests,
-        _ deliver: @escaping @MainActor (R.Event, String) -> Void
+        _ deliver: @escaping @MainActor (R.Event, Answer<any Sendable>) -> Void,
+        _ report: @escaping @MainActor @Sendable (Trace<R>.Problem) -> Void
     ) -> (cancel: @MainActor () -> Void, start: @MainActor () -> Void)
 
     /// The event for an answer, or `nil` when the answer is of another type.
     let event: @Sendable (Any) -> R.Event?
 
     init<Value: Sendable>(
-        operation: AnyKeyPath,
-        input: AnyHashable?,
+        operation: any PartialKeyPath<R.Requests> & Sendable,
+        input: (any Hashable & Sendable)?,
         then: @escaping @Sendable (Answer<Value>) -> R.Event,
-        start: @escaping @MainActor @Sendable (R.Requests, Reply<Value>) -> Void
+        start: @escaping @MainActor @Sendable (R.Requests, Reply<Value>) -> HandlerOutcome
     ) {
         self.operation = operation
         self.input = input
-        self.open = { requests, deliver in
-            let reply = Reply<Value> { answer in deliver(then(answer), String(describing: answer)) }
+        self.open = { requests, deliver, report in
+            let reply = Reply<Value>(
+                deliver: { answer in deliver(then(answer), answer.erased) },
+                usedAfterEnd: { report(.replyAfterEnd(operation)) }
+            )
             // Cancelling holds the reply weakly: one that nobody else holds ends as `.unanswered`.
-            return ({ [weak reply] in reply?.cancel() }, { start(requests, reply) })
+            return ({ [weak reply] in reply?.cancel() }, {
+                if start(requests, reply) == .storeGone {
+                    report(.handlerStoreGone(operation))
+                    reply.decline()
+                }
+            })
         }
         self.event = { answer in (answer as? Answer<Value>).map(then) }
     }

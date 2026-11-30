@@ -32,16 +32,10 @@ public struct UserDefaultsPersistence<State: Codable>: Persistence {
     /// callers may want to migrate the stored data rather than lose it. The
     /// next successful ``save(_:)`` overwrites it.
     ///
-    /// - Note: Logs an error message if decoding fails.
-    public func load() -> State? {
+    /// - Throws: The decoding error, if the saved data doesn't decode as `State`.
+    public func load() throws -> State? {
         guard let data = defaults.data(forKey: key) else { return nil }
-
-        do {
-            return try JSONDecoder().decode(State.self, from: data)
-        } catch {
-            Logger.shared.error("\(key): failed to load state: \(error)")
-            return nil
-        }
+        return try JSONDecoder().decode(State.self, from: data)
     }
 
     /// Saves `state` under the key.
@@ -51,13 +45,8 @@ public struct UserDefaultsPersistence<State: Codable>: Persistence {
     /// recovery impossible.
     ///
     /// - Note: Logs an error message if encoding fails.
-    public func save(_ state: State) {
-        do {
-            let data = try JSONEncoder().encode(state)
-            defaults.set(data, forKey: key)
-        } catch {
-            Logger.shared.error("\(key): failed to save state: \(error)")
-        }
+    public func save(_ state: State) throws {
+        defaults.set(try JSONEncoder().encode(state), forKey: key)
     }
 }
 

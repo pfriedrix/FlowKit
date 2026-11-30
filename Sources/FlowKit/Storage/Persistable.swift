@@ -40,17 +40,17 @@ extension Persistable {
 
     /// Saves the current state to `UserDefaults.standard` under the type-derived `key`.
     ///
-    /// Goes through ``UserDefaultsPersistence``, so the stored format and the handling
-    /// of encoding failures are the same as for `persistence: .userDefaults(key:)`.
+    /// Goes through ``UserDefaultsPersistence``, so the stored format is the same as for
+    /// `persistence: .userDefaults(key:)`. An encoding failure is dropped.
     public func save() {
-        UserDefaultsPersistence<Self>(key: Self.key).save(self)
+        try? UserDefaultsPersistence<Self>(key: Self.key).save(self)
     }
 
     /// Loads the state from `UserDefaults.standard` under the type-derived `key`.
     ///
-    /// Goes through ``UserDefaultsPersistence``, so the stored format and the handling
-    /// of decoding failures are the same as for `persistence: .userDefaults(key:)`.
+    /// Goes through ``UserDefaultsPersistence``, so the stored format is the same as for
+    /// `persistence: .userDefaults(key:)`. Data that doesn't decode loads as `nil`.
     public static func load() -> Self? {
-        UserDefaultsPersistence<Self>(key: key).load()
+        try? UserDefaultsPersistence<Self>(key: key).load()
     }
 }

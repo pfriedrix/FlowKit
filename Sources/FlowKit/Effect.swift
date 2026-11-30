@@ -15,17 +15,18 @@ public struct EffectOf<R: Reducer> {
         case merge([R.Message])
         case run(
             priority: TaskPriority?,
-            cancellationId: AnyHashable?,
+            cancellationId: (any Hashable & Sendable)?,
             cancelInFlight: Bool,
-            operation: @Sendable (_ send: Send<R>) async -> Void
+            operation: @Sendable (_ send: Send<R>) async throws -> Void
         )
-        case cancel(AnyHashable)
+        case cancel(any Hashable & Sendable)
         /// One of the reducer's ``Reducer/Requests`` without an answer. `operation` and
-        /// `input` are kept so two effects can be compared; `perform` runs the handler.
+        /// `input` are kept so two effects can be compared and for the trace; `perform`
+        /// runs the handler.
         case perform(
-            operation: AnyKeyPath,
-            input: AnyHashable?,
-            perform: @MainActor @Sendable (R.Requests) -> Void
+            operation: any PartialKeyPath<R.Requests> & Sendable,
+            input: (any Hashable & Sendable)?,
+            perform: @MainActor @Sendable (R.Requests) -> HandlerOutcome
         )
         case combine([EffectOf<R>])
         case ask(Asking<R>)
@@ -46,25 +47,20 @@ extension EffectOf {
     
     /// Creates an asynchronous effect that can send multiple messages during its execution.
     ///
-    /// An error `operation` throws goes to `catch`; without one, it is only logged.
+    /// An error `operation` throws goes to `catch`. Without one, the store reports it to its
+    /// trace as ``Trace/Problem/effectFailed(_:)``, unless the effect was cancelled.
     public static func run(
         priority: TaskPriority? = nil,
         operation: @escaping @Sendable (_ send: Send<R>) async throws -> Void,
         catch handler: (@Sendable (_ error: any Error, _ send: Send<R>) async -> Void)? = nil
     ) -> Self {
-        Self(operation: .run(priority: priority, cancellationId: nil, cancelInFlight: false, operation: { send in
+        guard let handler else {
+            return Self(operation: .run(priority: priority, cancellationId: nil, cancelInFlight: false, operation: operation))
+        }
+        return Self(operation: .run(priority: priority, cancellationId: nil, cancelInFlight: false, operation: { send in
             do {
                 try await operation(send)
             } catch {
-                guard let handler = handler else {
-                    #if DEBUG
-                    Logger.shared.fault("🚨 UNHANDLED EFFECT ERROR: \(error)")
-                    Logger.shared.fault("📍 This error was silently swallowed! Add error handling.")
-                    #else
-                    Logger.shared.error("Unhandled effect error (silent failure): \(error)")
-                    #endif
-                    return
-                }
                 await handler(error, send)
             }
         }))
@@ -140,22 +136,27 @@ extension EffectOf: Equatable where R.Action: Equatable, R.Event: Equatable {
         case (.merge(let a), .merge(let b)):
             return a == b
         case let (.run(lhsP, lhsId, lhsCancel, _), .run(rhsP, rhsId, rhsCancel, _)):
-            return lhsP == rhsP && lhsId == rhsId && lhsCancel == rhsCancel
+            return lhsP == rhsP && same(lhsId, rhsId) && lhsCancel == rhsCancel
         case let (.cancel(lhsId), .cancel(rhsId)):
-            return lhsId == rhsId
+            return same(lhsId, rhsId)
         case let (.perform(lhsOperation, lhsInput, _), .perform(rhsOperation, rhsInput, _)):
-            return lhsOperation == rhsOperation && lhsInput == rhsInput
+            return lhsOperation == rhsOperation && same(lhsInput, rhsInput)
         case let (.combine(lhsEffects), .combine(rhsEffects)):
             return lhsEffects == rhsEffects
         case let (.ask(lhs), .ask(rhs)):
             return lhs.operation == rhs.operation
-                && lhs.input == rhs.input
-                && lhs.cancellationId == rhs.cancellationId
+                && same(lhs.input, rhs.input)
+                && same(lhs.cancellationId, rhs.cancellationId)
                 && lhs.cancelInFlight == rhs.cancelInFlight
         default:
             return false
         }
     }
+}
+
+/// Whether two cancellation ids or two inputs are equal, as `AnyHashable` compares them.
+func same(_ lhs: (any Hashable & Sendable)?, _ rhs: (any Hashable & Sendable)?) -> Bool {
+    lhs.map { AnyHashable($0) } == rhs.map { AnyHashable($0) }
 }
 
 /// Sends the reducer's own actions and events back to the store from a `.run` effect.
