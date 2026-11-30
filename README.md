@@ -1,6 +1,6 @@
-# FlowKit
+# arcElm
 
-FlowKit is a Swift state-management library that implements Unidirectional Data Flow (UDF) on top of `@Observable` and Swift Concurrency. State, reducers, and effect dispatch are MainActor-isolated; async work runs off-actor and hops back via `Send`.
+arcElm is a Swift state-management library that implements Unidirectional Data Flow (UDF) on top of `@Observable` and Swift Concurrency. State, reducers, and effect dispatch are MainActor-isolated; async work runs off-actor and hops back via `Send`.
 
 ```
 Action → Reducer → State → Effect → (async work) → Action
@@ -15,23 +15,23 @@ Action → Reducer → State → Effect → (async work) → Action
 
 ## Installation
 
-Add FlowKit to your `Package.swift`:
+Add arcElm to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/pfriedrix/FlowKit", from: "0.3.2")
+    .package(url: "https://github.com/pfriedrix/arcElm", from: "0.5.0")
 ],
 targets: [
-    .target(name: "App", dependencies: ["FlowKit"])
+    .target(name: "App", dependencies: ["arcElm"])
 ]
 ```
 
-Or in Xcode: **File → Add Packages…**, enter `https://github.com/pfriedrix/FlowKit`, pick a version, add the **FlowKit** product to your target.
+Or in Xcode: **File → Add Packages…**, enter `https://github.com/pfriedrix/arcElm`, pick a version, add the **arcElm** product to your target.
 
 ## Quick start
 
 ```swift
-import FlowKit
+import arcElm
 import SwiftUI
 
 struct CounterReducer: Reducer {
@@ -59,7 +59,7 @@ struct CounterView: View {
 }
 ```
 
-`Store` is `@Observable`, so SwiftUI tracks `state` automatically. FlowKit itself doesn't import SwiftUI, so a module with no views can depend on it — see [SwiftUI](#swiftui) for bindings and animations.
+`Store` is `@Observable`, so SwiftUI tracks `state` automatically. arcElm itself doesn't import SwiftUI, so a module with no views can depend on it — see [SwiftUI](#swiftui) for bindings and animations.
 
 ## Store
 
@@ -212,7 +212,7 @@ public protocol Persistence<State>: Sendable {
 
 An error either one throws goes to the store's [trace](#logging), as `.loadFailed` or `.saveFailed`; a store whose load failed starts from `default`. A type that can't fail may leave out `throws`.
 
-FlowKit ships two:
+arcElm ships two:
 
 - `.userDefaults(_:key:)` — keeps a `Codable` state as JSON in `UserDefaults`. It uses `.standard` unless you pass a suite, e.g. `.userDefaults(UserDefaults(suiteName: "group.my.app")!, key: "app")` for an App Group.
 - `InMemoryPersistence` — keeps the state in memory, for tests and headless runs.
@@ -392,7 +392,7 @@ Neither an effect nor a `.send(to:)` or `using:` handler keeps a store alive, so
 
 ## SwiftUI
 
-FlowKit has no SwiftUI code of its own. A view holds its store as a property, `@State` when it creates the store and `let` when it is given one, and reads `store.state`.
+arcElm has no SwiftUI code of its own. A view holds its store as a property, `@State` when it creates the store and `let` when it is given one, and reads `store.state`.
 
 A control that needs a `Binding` gets one from SwiftUI, reading the state and sending an action:
 
@@ -429,7 +429,7 @@ let clock = Store(initial: .init(), reducer: ClockReducer(), trace: .ignore)    
 
 ### The system log
 
-`.os` writes under subsystem `flow-kit`, with the reducer's name as the category, so one reducer's stores can be filtered in Console (`category == "MemberDetailReducer"`). Each line starts with the store's number, which tells apart two stores of one reducer:
+`.os` writes under subsystem `arcelm`, with the reducer's name as the category, so one reducer's stores can be filtered in Console (`category == "MemberDetailReducer"`). Each line starts with the store's number, which tells apart two stores of one reducer:
 
 ```
 #2 action load(id: 42)
@@ -541,6 +541,19 @@ For stores that persist their state, see [Testing a persistent store](#testing-a
 
 ## Migrating from 0.4
 
+### FlowKit is now arcElm
+
+The package, its product and its module are renamed, and so is the repository. GitHub redirects the old URL, but point the dependency at the new one:
+
+| Before | After |
+|---|---|
+| `.package(url: "https://github.com/pfriedrix/FlowKit", from: "0.4.0")` | `.package(url: "https://github.com/pfriedrix/arcElm", from: "0.5.0")` |
+| `.product(name: "FlowKit", package: "FlowKit")` or `"FlowKit"` | `.product(name: "arcElm", package: "arcElm")` or `"arcElm"` |
+| `import FlowKit` | `import arcElm` |
+| subsystem `flow-kit` in Console | subsystem `arcelm` |
+
+What is saved with `.userDefaults(key:)` or `Persistable` stays where it is: neither key contains the library's name.
+
 ### Swift 6.2
 
 The package needs Swift 6.2 (Xcode 26). The minimum OS versions are the same.
@@ -651,7 +664,7 @@ The package no longer depends on swift-syntax.
 |---|---|
 | `Logger.logLevel = .error` at app start | the level filter of Xcode's console or Console; `trace: .ignore` for a store too noisy to log |
 | `Logger.formatStyle = .abbreviated` | outside the debugger only names show; `trace: .os(payloads: .public)` shows data everywhere |
-| a filter on category `store-events` | subsystem `flow-kit`, category = the reducer's name |
+| a filter on category `store-events` | subsystem `arcelm`, category = the reducer's name |
 
 `Persistence.load()` and `save(_:)` are now `throws`, so a failure reaches the store's trace. A conforming type that doesn't throw still conforms. A direct call to `UserDefaultsPersistence.load()` or `save(_:)` needs `try`.
 
@@ -673,7 +686,7 @@ TextField("Name", text: Binding(
 An app with many bindings can keep its call sites by adding the helper to its own UI module:
 
 ```swift
-import FlowKit
+import arcElm
 import SwiftUI
 
 extension Store {

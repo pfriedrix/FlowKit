@@ -11,7 +11,7 @@ let strictSettings: [SwiftSetting] = [
 ]
 
 let package = Package(
-    name: "FlowKit",
+    name: "arcElm",
     platforms: [
         .iOS(.v17),
         .macOS(.v14),
@@ -20,18 +20,18 @@ let package = Package(
     ],
     products: [
         .library(
-            name: "FlowKit",
-            targets: ["FlowKit"])
+            name: "arcElm",
+            targets: ["arcElm"])
     ],
     targets: [
         .target(
-            name: "FlowKit",
+            name: "arcElm",
             swiftSettings: strictSettings
         ),
         .testTarget(
-            name: "FlowKitTests",
+            name: "arcElmTests",
             dependencies: [
-                "FlowKit"
+                "arcElm"
             ],
             swiftSettings: strictSettings
         )
