@@ -43,8 +43,6 @@ public struct Tell<Input: Sendable>: Sendable {
     /// Reach other stores through ``init(using:perform:)`` or `send(to:_:)`, which hold
     /// them weakly. A store used here directly is held strongly, and two stores
     /// that hold each other this way are never released.
-    ///
-    /// - Parameter perform: What the operation does.
     public init(_ perform: @escaping @MainActor @Sendable (Input) -> Void) {
         self.perform = perform
     }
@@ -60,10 +58,6 @@ public struct Tell<Input: Sendable>: Sendable {
     ///
     /// Name each parameter like the store it stands for: inside the closure the name
     /// then means the parameter, so the store from outside can't be captured by mistake.
-    ///
-    /// - Parameters:
-    ///   - stores: The stores the handler works with.
-    ///   - perform: What the operation does, given its input and the stores.
     public init<each S: Reducer>(
         using stores: repeat Store<each S>,
         perform: @escaping @MainActor @Sendable (Input, repeat Store<each S>) -> Void
@@ -81,10 +75,6 @@ public struct Tell<Input: Sendable>: Sendable {
     /// A handler that sends `store` the action made from the operation's input.
     ///
     /// The store is held weakly; once it is gone, the operation does nothing.
-    ///
-    /// - Parameters:
-    ///   - store: The store to send the action to.
-    ///   - action: The action for the operation's input.
     public static func send<Other: Reducer>(
         to store: Store<Other>,
         _ action: @escaping @Sendable (Input) -> Other.Action
@@ -100,13 +90,7 @@ public struct Tell<Input: Sendable>: Sendable {
 }
 
 extension Tell where Input == Void {
-    /// A handler that sends `store` the given action.
-    ///
-    /// The store is held weakly; once it is gone, the operation does nothing.
-    ///
-    /// - Parameters:
-    ///   - store: The store to send the action to.
-    ///   - action: The action to send.
+    /// A handler that sends `store` the given action. The store is held weakly.
     public static func send<Other: Reducer>(to store: Store<Other>, _ action: Other.Action) -> Self {
         let box = WeakBox(store)
         return Tell { _ in box.value?.send(action) }
@@ -123,7 +107,6 @@ final class WeakBox<Object: AnyObject>: @unchecked Sendable {
         self.value = value
     }
 
-    /// The object, or an error once it is gone.
     func unwrap() throws -> Object {
         guard let value else { throw Gone() }
         return value

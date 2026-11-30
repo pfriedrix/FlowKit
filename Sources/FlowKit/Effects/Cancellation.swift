@@ -1,24 +1,14 @@
 extension EffectOf {
-    /// Marks this effect as cancellable by a unique identifier.
-    ///
-    /// Embeds the `id` into the `.run` or `.ask` operation as metadata. When the store
-    /// handles the effect it registers the running task or the open request synchronously
-    /// on MainActor, guaranteeing register/cancel ordering with any subsequent
-    /// `.cancel(id:)` dispatched in the same `send` chain.
+    /// Marks this effect as cancellable by `id`, for ``cancel(id:)``.
     ///
     /// Only applies to `.run` and `.ask` effects; other operations are returned unchanged.
-    /// Cancelling an `.ask` stops waiting for its answer: a late answer is dropped, and the
-    /// reply runs its `end` or `onCancel`.
+    /// With `cancelInFlight`, the effect in flight under the same id is cancelled before
+    /// this one starts. Cancelling an `.ask` stops waiting for its answer: a late answer is
+    /// dropped, and the reply runs its `end` or `onCancel`.
     ///
     /// - Note: For cancellation to actually stop work, `operation` must be cancellation-aware
     ///   (use `try await Task.sleep`, `try Task.checkCancellation()`, or other APIs that
     ///   observe `Task.isCancelled`).
-    ///
-    /// - Parameters:
-    ///   - id: A unique identifier for the cancellable effect.
-    ///   - cancelInFlight: If true, any in-flight task registered under the same id is
-    ///     cancelled before this one starts.
-    /// - Returns: A new effect with the cancellation metadata attached.
     public func cancellable(id: some Hashable & Sendable, cancelInFlight: Bool = false) -> Self {
         switch self.operation {
         case let .run(priority, _, _, operation):

@@ -1,31 +1,14 @@
 
 import Foundation
 
-/// A type that represents an effect which can trigger a side effect in a state management system.
-///
-/// An effect encapsulates a state-dependent operation, allowing optional messages
-/// to be sent back as part of a state change, commonly used with reducers to
-/// handle asynchronous tasks or side effects.
+/// What a reducer returns from `reduce(into:_:)`: the work that follows a state change.
 ///
 /// An effect belongs to one reducer, and what it sends back is one of that reducer's
 /// own actions or one of its events: `.send(.loaded(items))`, `await send(.refreshTapped)`.
 ///
-/// Inside a reducer this type is spelled ``Reducer/Effect``, and that is what
-/// `reduce(into:_:)` returns. Elsewhere it is `EffectOf<ItemsReducer>` or
-/// `ItemsReducer.Effect`.
-///
-/// - Parameters:
-///   - R: The reducer the effect belongs to.
+/// Inside a reducer this type is spelled ``Reducer/Effect``. Elsewhere it is
+/// `EffectOf<ItemsReducer>` or `ItemsReducer.Effect`.
 public struct EffectOf<R: Reducer> {
-    /// An enumeration describing the types of operations an effect can perform.
-    ///
-    /// - `none`: Represents the absence of an effect.
-    /// - `send`: Directly sends a message.
-    /// - `merge`: Sends multiple messages sequentially.
-    /// - `run`: Executes an asynchronous task. When `cancellationId` is non-nil the
-    ///   task is registered in the store's MainActor-isolated task registry and can
-    ///   later be cancelled via `.cancel(id:)`.
-    /// - `cancel`: Cancels any in-flight cancellable task associated with the given id.
     enum Operation {
         case none
         case send(R.Message)
@@ -44,14 +27,10 @@ public struct EffectOf<R: Reducer> {
             input: AnyHashable?,
             perform: @MainActor @Sendable (R.Requests) -> Void
         )
-        /// Several effects of one step, handled left to right.
         case combine([EffectOf<R>])
-        /// One of the reducer's ``Reducer/Requests`` with an answer, which comes back as
-        /// one of its events.
         case ask(Asking<R>)
     }
 
-    /// The operation that this effect represents.
     let operation: Operation
 
     init(operation: Operation) {
@@ -61,20 +40,13 @@ public struct EffectOf<R: Reducer> {
 
 extension EffectOf {
     /// A no-operation effect.
-    ///
-    /// Use this static property when no effect is needed, making it easier to return
-    /// an effect without additional behavior.
     public static var none: Self {
         return Self(operation: .none)
     }
     
     /// Creates an asynchronous effect that can send multiple messages during its execution.
     ///
-    /// - Parameters:
-    ///   - priority: The priority for the asynchronous task. Default is `nil`.
-    ///   - operation: A closure representing the asynchronous task.
-    ///   - handler: A closure to handle errors thrown by the operation, if any.
-    /// - Returns: An effect that runs the specified operation.
+    /// An error `operation` throws goes to `catch`; without one, it is only logged.
     public static func run(
         priority: TaskPriority? = nil,
         operation: @escaping @Sendable (_ send: Send<R>) async throws -> Void,
@@ -99,17 +71,11 @@ extension EffectOf {
     }
 
     /// Creates an effect that immediately sends one of the reducer's own actions.
-    ///
-    /// - Parameter action: The action to be sent.
-    /// - Returns: An effect that delivers the specified action.
     public static func send(_ action: R.Action) -> Self {
         Self(operation: .send(.action(action)))
     }
 
     /// Creates an effect that immediately sends one of the reducer's events.
-    ///
-    /// - Parameter event: The event to be sent.
-    /// - Returns: An effect that delivers the specified event.
     public static func send(_ event: R.Event) -> Self {
         Self(operation: .send(.event(event)))
     }
@@ -118,29 +84,16 @@ extension EffectOf {
     /// as `.action(...)` or `.event(...)`.
     ///
     /// Use it when an action and an event share a case name, so the bare name is ambiguous.
-    ///
-    /// - Parameter message: The message to be sent.
-    /// - Returns: An effect that delivers the specified message.
     public static func send(_ message: R.Message) -> Self {
         Self(operation: .send(message))
     }
 
     /// Creates an effect that sends several of the reducer's own actions sequentially.
-    ///
-    /// - Parameters:
-    ///   - first: The first action to be sent.
-    ///   - rest: The actions to be sent after it, in order.
-    /// - Returns: An effect that delivers the specified actions.
     public static func merge(_ first: R.Action, _ rest: R.Action...) -> Self {
         merge(([first] + rest).map { .action($0) })
     }
 
     /// Creates an effect that sends several of the reducer's events sequentially.
-    ///
-    /// - Parameters:
-    ///   - first: The first event to be sent.
-    ///   - rest: The events to be sent after it, in order.
-    /// - Returns: An effect that delivers the specified events.
     public static func merge(_ first: R.Event, _ rest: R.Event...) -> Self {
         merge(([first] + rest).map { .event($0) })
     }
@@ -149,9 +102,6 @@ extension EffectOf {
     ///
     /// Use it to mix actions and events: `.merge(.action(.reload), .event(.finished))`.
     /// With no messages it is `.none`.
-    ///
-    /// - Parameter messages: The messages to be sent in order.
-    /// - Returns: An effect that delivers the specified messages.
     public static func merge(_ messages: R.Message...) -> Self {
         merge(messages)
     }
@@ -208,14 +158,10 @@ extension EffectOf: Equatable where R.Action: Equatable, R.Event: Equatable {
     }
 }
 
-/// A type that sends messages, commonly used within async effects.
+/// Sends the reducer's own actions and events back to the store from a `.run` effect.
 ///
-/// Used inside `.run` effect bodies to send the reducer's own actions and events back
-/// to the store. Call sites `await send(.loaded(items))` — the await hops the caller
-/// onto MainActor for delivery and resumes them on return. No internal Task spawning.
-///
-/// - Parameters:
-///   - R: The reducer the effect belongs to.
+/// `await send(.loaded(items))` hops onto MainActor for delivery and resumes on return,
+/// without spawning a task. Once the surrounding task is cancelled, nothing is sent.
 public struct Send<R: Reducer>: Sendable {
     let send: @Sendable (R.Message) async -> Void
 
@@ -223,20 +169,19 @@ public struct Send<R: Reducer>: Sendable {
         self.send = send
     }
 
-    /// Delivers one of the reducer's own actions on MainActor, unless the surrounding task is cancelled.
+    /// Delivers one of the reducer's own actions on MainActor.
     public func callAsFunction(_ action: R.Action) async {
         guard !Task.isCancelled else { return }
         await self.send(.action(action))
     }
 
-    /// Delivers one of the reducer's events on MainActor, unless the surrounding task is cancelled.
+    /// Delivers one of the reducer's events on MainActor.
     public func callAsFunction(_ event: R.Event) async {
         guard !Task.isCancelled else { return }
         await self.send(.event(event))
     }
 
-    /// Delivers a message that is already wrapped, as `.action(...)` or `.event(...)`,
-    /// unless the surrounding task is cancelled.
+    /// Delivers a message that is already wrapped, as `.action(...)` or `.event(...)`.
     ///
     /// Use it when an action and an event share a case name, so the bare name is ambiguous.
     public func callAsFunction(_ message: R.Message) async {

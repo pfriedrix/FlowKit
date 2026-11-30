@@ -12,7 +12,6 @@ enum RequestNesting {
 
     private static var depth = 0
 
-    /// Called before a handler runs.
     static func enter(_ storeName: String) {
         depth += 1
         #if DEBUG
@@ -22,7 +21,6 @@ enum RequestNesting {
         #endif
     }
 
-    /// Called after a handler returns.
     static func leave() {
         depth -= 1
     }

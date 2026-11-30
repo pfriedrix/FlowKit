@@ -1,16 +1,6 @@
 extension EffectOf {
-    /// Performs one of the reducer's ``Reducer/Requests`` that takes no input.
-    ///
-    /// The handler given where the store was created runs once this reducer has
-    /// returned and its new state is in place:
-    ///
-    /// ```swift
-    /// case .action(.closeTapped):
-    ///     return .perform(\.close)
-    /// ```
-    ///
-    /// - Parameter operation: The operation, as a key path into the reducer's `Requests`.
-    /// - Returns: An effect that runs the operation's handler.
+    /// Performs one of the reducer's ``Reducer/Requests``, a ``Tell`` with no input:
+    /// `.perform(\.close)`.
     public static func perform(_ operation: any KeyPath<R.Requests, Tell<Void>> & Sendable) -> Self {
         Self(operation: .perform(
             operation: operation,
@@ -19,22 +9,10 @@ extension EffectOf {
         ))
     }
 
-    /// Performs one of the reducer's ``Reducer/Requests`` with `input`.
-    ///
-    /// The handler given where the store was created runs once this reducer has
-    /// returned and its new state is in place:
-    ///
-    /// ```swift
-    /// case .event(.deleted):
-    ///     return .perform(\.memberRemoved, state.id)
-    /// ```
+    /// Performs one of the reducer's ``Reducer/Requests``, a ``Tell``, with `input`:
+    /// `.perform(\.memberRemoved, state.id)`.
     ///
     /// The input is `Hashable`, so two effects can be compared in tests.
-    ///
-    /// - Parameters:
-    ///   - operation: The operation, as a key path into the reducer's `Requests`.
-    ///   - input: What the operation is given.
-    /// - Returns: An effect that runs the operation's handler with `input`.
     public static func perform<Input: Hashable & Sendable>(
         _ operation: any KeyPath<R.Requests, Tell<Input>> & Sendable,
         _ input: Input
@@ -46,25 +24,13 @@ extension EffectOf {
         ))
     }
 
-    /// Asks one of the reducer's ``Reducer/Requests`` that takes no input, and turns its
-    /// answer into one of the reducer's events.
+    /// Asks one of the reducer's ``Reducer/Requests``, an ``Ask`` with no input, and turns
+    /// its answer into one of the reducer's events: `.ask(\.pickCircle) { .circlePicked($0) }`.
     ///
-    /// The handler given where the store was created starts once this reducer has returned
-    /// and its new state is in place. The answer comes later as the event `then` makes:
-    ///
-    /// ```swift
-    /// case .action(.moveTapped):
-    ///     return .ask(\.pickCircle) { .circlePicked($0) }
-    /// ```
-    ///
-    /// Make it cancellable with ``cancellable(id:cancelInFlight:)`` to stop waiting with
-    /// ``cancel(id:)``. Closing or releasing the store stops waiting too. A late answer is
-    /// then dropped, and no event comes.
-    ///
-    /// - Parameters:
-    ///   - operation: The operation, as a key path into the reducer's `Requests`.
-    ///   - then: The event for the answer.
-    /// - Returns: An effect that starts the operation's handler.
+    /// The handler starts once this reducer has returned and its new state is in place;
+    /// the answer comes later. Make the effect cancellable with
+    /// ``cancellable(id:cancelInFlight:)`` to stop waiting with ``cancel(id:)``. Closing or
+    /// releasing the store stops waiting too.
     public static func ask<Value: Sendable>(
         _ operation: any KeyPath<R.Requests, Ask<Void, Value>> & Sendable,
         then: @escaping @Sendable (Answer<Value>) -> R.Event
@@ -74,21 +40,8 @@ extension EffectOf {
         }))
     }
 
-    /// Asks one of the reducer's ``Reducer/Requests`` with `input`, and turns its answer
-    /// into one of the reducer's events.
-    ///
-    /// ```swift
-    /// case let .action(.renameTapped(id)):
-    ///     return .ask(\.newName, id) { .renamed($0) }
-    /// ```
-    ///
-    /// The input is `Hashable`, so two effects can be compared in tests.
-    ///
-    /// - Parameters:
-    ///   - operation: The operation, as a key path into the reducer's `Requests`.
-    ///   - input: What the operation is given.
-    ///   - then: The event for the answer.
-    /// - Returns: An effect that starts the operation's handler with `input`.
+    /// Asks one of the reducer's ``Reducer/Requests``, an ``Ask``, with `input`:
+    /// `.ask(\.newName, id) { .renamed($0) }`.
     public static func ask<Input: Hashable & Sendable, Value: Sendable>(
         _ operation: any KeyPath<R.Requests, Ask<Input, Value>> & Sendable,
         _ input: Input,
@@ -99,7 +52,8 @@ extension EffectOf {
         }))
     }
 
-    /// The event this effect's ``ask(_:then:)`` gives for `answer`, for tests:
+    /// The event this effect's ``ask(_:then:)`` gives for `answer`, or `nil` if the effect
+    /// asks nothing with this type of answer. For tests:
     ///
     /// ```swift
     /// let effect = reducer.reduce(into: &state, .action(.moveTapped))
@@ -107,9 +61,6 @@ extension EffectOf {
     /// ```
     ///
     /// In a ``combine(_:)``, the first `ask` whose answer has this type answers.
-    ///
-    /// - Parameter answer: The answer the handler would give.
-    /// - Returns: The event, or `nil` if the effect asks nothing with this type of answer.
     public func event<Value: Sendable>(answering answer: Answer<Value>) -> R.Event? {
         switch operation {
         case let .ask(asking):
@@ -129,9 +80,6 @@ extension EffectOf {
     ///
     /// `.none` effects are left out: with none left it is `.none`, with one left it is
     /// that effect.
-    ///
-    /// - Parameter effects: The effects, in the order they are handled.
-    /// - Returns: An effect that handles each of `effects` in turn.
     public static func combine(_ effects: Self...) -> Self {
         let effects = effects.filter { !$0.isNone }
         switch effects.count {
@@ -144,10 +92,8 @@ extension EffectOf {
 
 /// An ``EffectOf/ask(_:then:)`` as the store handles it.
 struct Asking<R: Reducer> {
-    /// The operation, for logs and for comparing two effects.
+    /// The operation and its input, for logs and for comparing two effects.
     let operation: AnyKeyPath
-
-    /// The operation's input, for logs and for comparing two effects.
     let input: AnyHashable?
 
     /// Set by ``EffectOf/cancellable(id:cancelInFlight:)``.

@@ -2,34 +2,21 @@ import Foundation
 public import Observation
 import os
 
-/// A class responsible for managing the application's state and dispatching actions.
-///
-/// The `Store` class holds the application's state and provides a mechanism to dispatch
-/// actions, which are handled by the associated reducer. The reducer updates the state
-/// based on the action, and the store publishes the new state to any observing views or objects.
+/// Holds a reducer's state and runs the reducer for every message it gets.
 ///
 /// Code that holds the store sends the reducer's `Action` through `send(_:)`. The reducer's
 /// own effects may also send its `Event`, which the store delivers itself and offers
 /// no public way to send.
 ///
-/// This class also handles asynchronous state updates and supports side effects through the
-/// reducer's `Effect` mechanism.
-///
 /// All mutation is MainActor-isolated: state, the reducer, and the effect registry live on
 /// MainActor. Only the user's `async` effect body runs off-actor; what it sends hops
 /// back via `Send` for delivery.
-///
-/// - Parameters:
-///   - R: The type of the reducer, which conforms to the `Reducer` protocol and defines
-///        the state's structure and how actions are handled.
 @MainActor
 @Observable
 final public class Store<R: Reducer> {
 
-    /// The type representing the current state of the store.
     public typealias State = R.State
 
-    /// The type representing the actions handled by the store.
     public typealias Action = R.Action
 
     /// The current state of the store.
@@ -38,13 +25,10 @@ final public class Store<R: Reducer> {
     /// which runs the reducer, fires the save hook, and logs the action.
     public private(set) var state: State
 
-    /// The reducer responsible for handling actions and updating the state.
     let reducer: R
 
-    /// Logger instance for tracking state changes and actions.
     let logger = Logger.shared
 
-    /// The name of the store, derived from the reducer type name.
     nonisolated var name: String {
         let full = String(describing: R.self)
         return full.components(separatedBy: ".").last ?? full
@@ -74,8 +58,6 @@ final public class Store<R: Reducer> {
     /// send back, so its state no longer changes.
     public private(set) var isClosed = false
 
-    /// The handlers for what the reducer may ask of other stores, given by the code that
-    /// created the store.
     let requests: R.Requests
 
     /// A request of this store waiting for its answer. The reply is held weakly: one that
@@ -97,11 +79,6 @@ final public class Store<R: Reducer> {
 
     /// Initializes the store with an initial state, a reducer, and a handler for each
     /// operation in the reducer's ``Reducer/Requests``.
-    ///
-    /// - Parameters:
-    ///   - initial: The initial state of the store.
-    ///   - reducer: The reducer that will handle actions and state updates.
-    ///   - requests: What runs when the reducer performs one of its requests.
     public init(initial: State, reducer: R, requests: R.Requests) {
         self.state = initial
         self.reducer = reducer
@@ -111,12 +88,7 @@ final public class Store<R: Reducer> {
 
     /// Sends an action to the store, triggering a state update.
     ///
-    /// This method processes the action through the reducer, applies any state updates,
-    /// and triggers associated effects, which may include further messages or asynchronous operations.
-    ///
     /// A closed store ignores the action.
-    ///
-    /// - Parameter action: The action to send to the reducer for processing.
     public func send(_ action: Action) {
         deliver(.action(action))
     }
@@ -163,8 +135,7 @@ final public class Store<R: Reducer> {
     }
 
     /// Runs `handler` once when the store is closed or released, for ``Reply/bind(to:start:end:)``.
-    ///
-    /// - Returns: A token for ``stopWhenGone(_:)``.
+    /// The token it returns is for ``stopWhenGone(_:)``.
     func whenGone(_ handler: @escaping @MainActor () -> Void) -> UUID {
         let token = UUID()
         goneHandlers[token] = handler
@@ -182,8 +153,6 @@ final public class Store<R: Reducer> {
     /// Internal on purpose: a message can carry an event, and an event reports what an
     /// effect did, so only the store may deliver it. Code outside the store sends
     /// actions through `send(_:)`.
-    ///
-    /// - Parameter message: The message to hand to the reducer for processing.
     func deliver(_ message: R.Message) {
         guard !isClosed else {
             logger.info("\(name): ignored `\(payload(of: message))`, the store is closed")
@@ -193,9 +162,6 @@ final public class Store<R: Reducer> {
         dispatch(state, message)
     }
 
-    /// Handles the dispatching of a message and the state update that follows.
-    ///
-    /// Invokes the reducer, commits the new state, fires the save hook, and handles the effect.
     private func dispatch(_ state: State, _ message: R.Message) {
         let result = resolve(state, message)
         self.state = result.state
@@ -203,7 +169,6 @@ final public class Store<R: Reducer> {
         handle(result.effect)
     }
 
-    /// Resolves the message by applying it to the current state, and returns an effect.
     func resolve(_ state: State, _ message: R.Message) -> Resolution<R> {
         var currentState = state
         let effect = reducer.reduce(into: &currentState, message)
@@ -219,9 +184,6 @@ final public class Store<R: Reducer> {
         }
     }
 
-    /// Handles the provided effect. `.send`/`.merge` deliver synchronously; `.run`
-    /// spawns a detached Task via `runEffect`; `.cancel` looks up and cancels an
-    /// entry in the registry.
     private func handle(_ effect: EffectOf<R>) {
         switch effect.operation {
         case .none:
@@ -360,10 +322,6 @@ extension Store where R.Requests == Standalone {
     ///
     /// A reducer that declares ``Reducer/Requests`` has no such initializer: its store
     /// is created with `init(initial:reducer:requests:)`, with a handler for each operation.
-    ///
-    /// - Parameters:
-    ///   - initial: The initial state of the store.
-    ///   - reducer: The reducer that will handle actions and state updates.
     public convenience init(initial: State, reducer: R) {
         self.init(initial: initial, reducer: reducer, requests: Standalone())
     }

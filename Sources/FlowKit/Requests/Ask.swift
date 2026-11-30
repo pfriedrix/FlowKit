@@ -43,10 +43,7 @@ public struct Ask<Input: Sendable, Value: Sendable>: Sendable {
     /// A handler that runs `start` with the operation's input and the reply to answer through.
     ///
     /// Reach other stores through ``init(using:start:)``, which holds them weakly. A store
-    /// used here directly is held strongly, and two stores that hold each other this way
-    /// are never released.
-    ///
-    /// - Parameter start: What the operation does, given its input and the reply.
+    /// used here directly is held strongly, as in ``Tell/init(_:)``.
     public init(_ start: @escaping @MainActor @Sendable (Input, Reply<Value>) -> Void) {
         self.start = start
     }
@@ -55,10 +52,6 @@ public struct Ask<Input: Sendable, Value: Sendable>: Sendable {
     ///
     /// The stores are held weakly. If any of them is gone when the operation comes, the
     /// handler doesn't run and the answer is ``Answer/unanswered``.
-    ///
-    /// - Parameters:
-    ///   - stores: The stores the handler works with.
-    ///   - start: What the operation does, given its input, the reply and the stores.
     public init<each S: Reducer>(
         using stores: repeat Store<each S>,
         start: @escaping @MainActor @Sendable (Input, Reply<Value>, repeat Store<each S>) -> Void
@@ -123,7 +116,6 @@ public final class Reply<Value: Sendable>: Sendable {
     /// Stops the bound store from reporting that it is gone.
     private var unbind: (@MainActor () -> Void)?
 
-    /// The body given to ``onCancel(_:)``.
     private var cancelled: (@MainActor () -> Void)?
 
     init(deliver: @escaping @MainActor (Answer<Value>) -> Void) {
@@ -150,18 +142,7 @@ public final class Reply<Value: Sendable>: Sendable {
     /// or released before answering, the answer is ``Answer/unanswered`` and `end` doesn't
     /// run: the store is gone already, such as a sheet swiped away.
     ///
-    /// ```swift
-    /// reply.bind(to: picker,
-    ///            start: { layers.send(.present($0)) },
-    ///            end:   { layers.send(.dismiss($0)) })
-    /// ```
-    ///
     /// Bind a reply once, before it ends. A reply that has ended doesn't run `start`.
-    ///
-    /// - Parameters:
-    ///   - store: The store that answers the request.
-    ///   - start: Shows the store.
-    ///   - end: Takes the store away once the request has ended.
     public func bind<Other: Reducer>(
         to store: Store<Other>,
         start: @MainActor (Store<Other>) -> Void,
@@ -188,8 +169,6 @@ public final class Reply<Value: Sendable>: Sendable {
     ///
     /// For a handler whose answer doesn't come from a store, such as a system photo picker:
     /// `body` takes it away. If the request was cancelled already, `body` runs at once.
-    ///
-    /// - Parameter body: What to do once nobody waits for the answer.
     public func onCancel(_ body: @escaping @MainActor () -> Void) {
         if wasCancelled {
             body()
@@ -199,19 +178,13 @@ public final class Reply<Value: Sendable>: Sendable {
     }
 
     /// A handler that answers this request with its input, for the requests of the store
-    /// that answers:
-    ///
-    /// ```swift
-    /// let picker = Store(initial: .init(), reducer: CirclePickerReducer(),
-    ///                    requests: .init(done: reply.tell))
-    /// ```
+    /// that answers: `requests: .init(done: reply.tell)`.
     ///
     /// The handler holds the reply, so the reply lives as long as that store.
     public var tell: Tell<Value> {
         Tell { [self] value in answer(value) }
     }
 
-    /// Ends the request with `answer`, unless it has ended already.
     private func finish(_ answer: Answer<Value>) {
         guard !hasEnded else {
             Logger.shared.info("a request has ended already; ignored \(String(describing: answer))")
@@ -233,7 +206,6 @@ public final class Reply<Value: Sendable>: Sendable {
         finish(.unanswered)
     }
 
-    /// Unbinds the store and runs `end` if it is still alive.
     private func runEnd() {
         let end = self.end
         self.end = nil

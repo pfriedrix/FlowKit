@@ -32,13 +32,10 @@
 /// ```
 public protocol Persistence<State>: Sendable {
 
-    /// The type of state this persistence keeps.
     associatedtype State
 
-    /// Loads the previously saved state.
-    ///
-    /// - Returns: The saved state, or `nil` if nothing was saved or the saved
-    ///   data can't be read back.
+    /// Loads the previously saved state, or `nil` if nothing was saved or the saved data
+    /// can't be read back.
     func load() -> State?
 
     /// Saves `state`, replacing whatever was saved before.
