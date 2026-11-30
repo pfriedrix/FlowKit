@@ -3,11 +3,6 @@ import os
 import Testing
 @testable import FlowKit
 
-@MainActor
-extension StoreValues {
-    @Inject var eventNotesStore: Store<EventNotesReducer> = Store(initial: EventNotesReducer.State(), reducer: EventNotesReducer())
-}
-
 /// Keeps what callers may send (`Action`) apart from what only its own effects send (`Event`).
 struct EventItemsReducer: Reducer {
     struct State: Equatable, Sendable {
@@ -24,7 +19,6 @@ struct EventItemsReducer: Reducer {
         case cancelRefreshTapped
         case oneStepTapped
         case threeStepsTapped
-        case noteTapped(String)
         case onAppear
         case retryTapped
         case twoTapsTapped
@@ -67,8 +61,6 @@ struct EventItemsReducer: Reducer {
             return .send(.step("one"))
         case .action(.threeStepsTapped):
             return .merge(.step("one"), .step("two"), .step("three"))
-        case let .action(.noteTapped(text)):
-            return .send(\.eventNotesStore, action: .add(text))
         case .action(.onAppear):
             return .send(.refreshTapped)
         case .action(.retryTapped):
@@ -94,7 +86,36 @@ struct EventItemsReducer: Reducer {
     }
 }
 
-/// The store that `EventItemsReducer` sends notes to. It has events of its own, so
+/// Asks another store to keep a note through a request, and has events of its own.
+struct EventNotingReducer: Reducer {
+    struct State: Equatable, Sendable {
+        var sent = 0
+    }
+
+    enum Action: Equatable, Sendable {
+        case noteTapped(String)
+    }
+
+    enum Event: Equatable, Sendable {
+        case sent
+    }
+
+    struct Requests: Sendable {
+        var note: Tell<String>
+    }
+
+    func reduce(into state: inout State, _ message: Message) -> Effect {
+        switch message {
+        case let .action(.noteTapped(text)):
+            return .combine(.perform(\.note, text), .send(.sent))
+        case .event(.sent):
+            state.sent += 1
+            return .none
+        }
+    }
+}
+
+/// The store that `EventNotingReducer` sends notes to. It has events of its own, so
 /// another store can reach it only through its `Action`.
 struct EventNotesReducer: Reducer {
     struct State: Equatable, Sendable {
@@ -211,7 +232,7 @@ struct EventTests {
         try await Task.sleep(nanoseconds: 200_000_000)
 
         #expect(store.state.items == [], "A cancelled effect must not deliver its event")
-        #expect(store.tasks.isEmpty)
+        #expect(store.inFlight.isEmpty)
     }
 
     @Test func `State is saved after an event as well as after an action`() {
@@ -276,16 +297,18 @@ struct EventTests {
 
     // MARK: - Another store
 
-    @Test func `Reducer with events reaches another store through its actions`() {
-        let notes = StoreValues.current(\.eventNotesStore)
-        notes.send(.reset)
-        let store = Store(initial: EventItemsReducer.State(), reducer: EventItemsReducer())
+    @Test func `Reducer with events reaches another store through a request`() {
+        let notes = Store(initial: EventNotesReducer.State(), reducer: EventNotesReducer())
+        let store = Store(initial: EventNotingReducer.State(), reducer: EventNotingReducer(), requests: .init(
+            note: .send(to: notes) { .add($0) }
+        ))
 
         store.send(.noteTapped("hello"))
 
         #expect(notes.state.notes == ["hello"])
         // The other store ran its own event for the note it was sent.
         #expect(notes.state.stored == 1)
+        #expect(store.state.sent == 1)
     }
 
     // MARK: - The reducer on its own
@@ -332,7 +355,7 @@ struct EventTests {
         store.send(.pingTapped)
 
         try await waitForStateChange(timeout: 5.0) { pings.withLock { $0 } == 1 }
-        try await waitForStateChange(timeout: 5.0) { store.tasks.isEmpty }
+        try await waitForStateChange(timeout: 5.0) { store.inFlight.isEmpty }
         #expect(store.state == EventlessReducer.State())
     }
 }

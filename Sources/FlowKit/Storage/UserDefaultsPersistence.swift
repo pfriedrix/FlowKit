@@ -18,12 +18,8 @@ public struct UserDefaultsPersistence<State: Codable>: Persistence {
     nonisolated(unsafe) private let defaults: UserDefaults
     private let key: String
 
-    /// Creates a persistence that reads and writes `key` in `defaults`.
-    ///
-    /// - Parameters:
-    ///   - defaults: The defaults database to use. Pass a suite to share state
-    ///     with an App Group, or to keep a test away from `UserDefaults.standard`.
-    ///   - key: The key the state is saved under.
+    /// Creates a persistence that reads and writes `key` in `defaults`. Pass a suite to
+    /// share state with an App Group, or to keep a test away from `UserDefaults.standard`.
     public init(_ defaults: UserDefaults = .standard, key: String) {
         self.defaults = defaults
         self.key = key
@@ -36,7 +32,6 @@ public struct UserDefaultsPersistence<State: Codable>: Persistence {
     /// callers may want to migrate the stored data rather than lose it. The
     /// next successful ``save(_:)`` overwrites it.
     ///
-    /// - Returns: The decoded state, or `nil` if nothing is saved or decoding fails.
     /// - Note: Logs an error message if decoding fails.
     public func load() -> State? {
         guard let data = defaults.data(forKey: key) else { return nil }
@@ -69,10 +64,6 @@ public struct UserDefaultsPersistence<State: Codable>: Persistence {
 extension Persistence {
 
     /// A persistence that keeps a `Codable` state as JSON in `UserDefaults`.
-    ///
-    /// - Parameters:
-    ///   - defaults: The defaults database to use. Defaults to `.standard`.
-    ///   - key: The key the state is saved under.
     public static func userDefaults<S: Codable>(
         _ defaults: UserDefaults = .standard,
         key: String

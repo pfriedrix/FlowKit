@@ -8,9 +8,10 @@ Action → Reducer → State → Effect → (async work) → Action
 
 ## Requirements
 
-- Swift 6.0 (Xcode 16+), Swift language mode `.v6`
+- Swift 6.2 (Xcode 26+), Swift language mode `.v6`
 - iOS 17, macOS 14, watchOS 10, tvOS 17
 - Strict-concurrency clean: every `State` and `Action` must be `Sendable`
+- No dependencies, and no SwiftUI: the library imports Foundation, Observation and os
 
 ## Installation
 
@@ -58,7 +59,7 @@ struct CounterView: View {
 }
 ```
 
-`Store` is `@Observable`, so SwiftUI tracks `state` automatically.
+`Store` is `@Observable`, so SwiftUI tracks `state` automatically. FlowKit itself doesn't import SwiftUI, so a module with no views can depend on it — see [SwiftUI](#swiftui) for bindings and animations.
 
 ## Store
 
@@ -67,12 +68,15 @@ struct CounterView: View {
 @Observable
 public final class Store<R: Reducer> {
     public private(set) var state: State
-    public required init(initial: State, reducer: R)
+    public init(initial: State, reducer: R, requests: R.Requests)
+    public convenience init(initial: State, reducer: R)   // a reducer that declares no Requests
     public func send(_ action: Action)
 }
 ```
 
-`send(_:)` runs the reducer synchronously on MainActor, commits the new state, then schedules any returned effect. In-flight `.run` effects are tracked in a per-store registry keyed by UUID and cancelled on `deinit`.
+`send(_:)` runs the reducer synchronously on MainActor, commits the new state, then schedules any returned effect. The store keeps track of its in-flight `.run` effects and the requests it waits answers for, and cancels them once nothing holds it — see [When a store stops](#when-a-store-stops).
+
+`requests:` says what each of the reducer's [requests](#talking-to-another-store) does. A reducer that declares none is created without it.
 
 `state` is read-only for callers; change it by sending an action.
 
@@ -87,6 +91,7 @@ public protocol Reducer<State, Action>: Sendable {
     associatedtype State: Sendable
     associatedtype Action: Sendable
     associatedtype Event: Sendable = Never
+    associatedtype Requests: Sendable = Standalone
 
     @MainActor
     func reduce(into state: inout State, _ message: Message) -> Effect
@@ -96,6 +101,8 @@ public protocol Reducer<State, Action>: Sendable {
 `Action` lists what code that holds the store may send. `reduce` receives each one wrapped in a `Message`, as `.action(...)`, the way the [Quick start](#quick-start) shows.
 
 `Event` is optional. A reducer that doesn't declare it has no events: every message is an action.
+
+`Requests` is optional too. It lists what the reducer may ask of other stores — see [Talking to another store](#talking-to-another-store). A reducer that doesn't declare it gets `Standalone`, which asks nothing.
 
 `Message` and `Effect` are the reducer's own: short names, inside a reducer, for `MessageOf<Self>` and `EffectOf<Self>`. Outside a reducer, write `ItemsReducer.Effect` or `EffectOf<ItemsReducer>`.
 
@@ -141,46 +148,6 @@ If your app has its own type named `Message` or `Effect`, that type wins inside 
 
 A reducer with a nested type that happens to be named `Event` is read as declaring events. Rename the nested type if that isn't what you mean.
 
-### Migrating from 0.4
-
-Until 0.4 a reducer had one list, `Action`, and implemented `reduce(into:action:)`. Its effects sent actions from that list, and so could any caller.
-
-```swift
-// before
-enum Action { case refreshTapped, loaded([Item]) }
-
-func reduce(into state: inout State, action: Action) -> Effect<Action> {
-    switch action {
-    case .refreshTapped:
-        return .run { send in await send(.loaded(try await api.items())) }
-    case let .loaded(items):
-        state.items = items
-        return .none
-    }
-}
-
-// after
-enum Action { case refreshTapped }
-enum Event { case loaded([Item]) }
-
-func reduce(into state: inout State, _ message: Message) -> Effect {
-    switch message {
-    case .action(.refreshTapped):
-        return .run { send in await send(.loaded(try await api.items())) }
-    case let .event(.loaded(items)):
-        state.items = items
-        return .none
-    }
-}
-```
-
-1. Change the signature to `reduce(into:_:)`, returning `Effect`, and switch over `message`.
-2. Wrap each case in `.action(...)`.
-
-That is enough to compile: effects keep sending the same cases, which are still actions, and callers can still send them too.
-
-3. To stop callers from sending a case, move it to an `Event` enum and wrap it in `.event(...)` instead. Do this for whatever only an effect should send, such as the result of a request.
-
 ## Effect
 
 An `Effect` is the only return type from a reducer. An effect belongs to one reducer: what it sends back is one of that reducer's own actions or events. It carries one of:
@@ -189,7 +156,10 @@ An `Effect` is the only return type from a reducer. An effect belongs to one red
 - `.send(...)` — deliver a follow-up action or event
 - `.merge(...)` — deliver several actions, or several events, in order
 - `.run { send in … }` — run an async closure, optionally `throws`, with an optional `catch` handler
-- `.cancel(id:)` — cancel an in-flight cancellable run
+- `.cancel(id:)` — cancel an in-flight cancellable run or request
+- `.perform(\.operation)`, `.perform(\.operation, input)` — perform one of the reducer's [requests](#talking-to-another-store) that needs no answer
+- `.ask(\.operation) { event }`, `.ask(\.operation, input) { event }` — ask one of its requests; the answer comes back as the event
+- `.combine(...)` — several effects of one step, handled left to right
 
 ```swift
 case .action(.fetchUser(let id)):
@@ -203,31 +173,16 @@ case .action(.fetchUser(let id)):
 
 Pass the action or the event itself: `.send(.loaded(items))`, `.merge(.increment, .increment)`. To put both kinds in one `merge`, wrap them: `.merge(.action(.reload), .event(.finished))`. If an action and an event share a case name, the bare form is ambiguous; wrap it the same way.
 
-Inside a `.run`, you call `send` as a function with an action or an event. Each call hops to MainActor and delivers it to this store. To dispatch into a *different* shared store, pass a key path and one of that store's actions:
-
-```swift
-return .run { send in
-    let value = await fetchValue()
-    await send(\.analyticsStore, action: .track(value))
-}
-```
-
-If you only need fire-and-forget dispatch into another store from a reducer, use `Effect.send(_:action:)`:
-
-```swift
-return .send(\.analyticsStore, action: .screenViewed)
-```
+Inside a `.run`, you call `send` as a function with an action or an event. Each call hops to MainActor and delivers it to this store. To reach a different store, send an event back and perform a request where the reducer handles it — see [Talking to another store](#talking-to-another-store).
 
 ### Effect modifiers
 
 ```swift
 .cancellable(id: SearchID(), cancelInFlight: true)
-.animation(.spring())
 ```
 
-- `.cancellable(id:cancelInFlight:)` — registers the `.run` task in the store's MainActor task registry under `id`. Pair with `Effect.cancel(id:)` to cancel it. Set `cancelInFlight: true` to cancel any prior task with the same id before this one starts.
+- `.cancellable(id:cancelInFlight:)` — registers the `.run` task, or the `.ask` request, in the store's MainActor registry under `id`. Pair with `Effect.cancel(id:)` to cancel it. Set `cancelInFlight: true` to cancel any prior task or request with the same id before this one starts. A cancelled `.ask` drops its late answer, and no event comes.
 - `Effect.cancel(id:)` — pure-data effect; cancellation happens synchronously on MainActor when the store handles it, so it's safe to dispatch in the same `send` chain that registered the task.
-- `.animation(_:)` — wraps the action dispatches this effect performs in `withAnimation(_:)`. Pass `nil` to clear an inherited animation.
 
 > Cancellation is cooperative. The async body must observe `Task.isCancelled` (e.g. via `try await Task.sleep`, `try Task.checkCancellation()`) for cancellation to actually stop work.
 
@@ -319,83 +274,148 @@ let store = Store(
 
 A state that implemented `Storable` by hand moves the bodies of `save()` and `load()` into a `Persistence` type.
 
-## Dependency injection
+## Talking to another store
 
-FlowKit ships a SwiftUI-style task-local registry: `StoreValues` is to stores what `EnvironmentValues` is to environment values.
-
-### @Inject
-
-`@Inject` is the recommended way to register a shared store. Apply it to a typed, initialized property inside `extension StoreValues`:
+A reducer doesn't hold other stores and doesn't know their actions. It declares what it may ask of them as `Requests`, and the code that creates its store says what each request does. The compiler checks both sides: a reducer performs only what it declared, and a store can't be created without a handler for each request.
 
 ```swift
-extension StoreValues {
-    @Inject var counterStore: Store<CounterReducer> = .init(
-        initial: .init(),
-        reducer: .init()
+struct MemberDetailReducer: Reducer {
+    let id: Member.ID
+    let members: MembersService                      // a service comes through init
+
+    struct State: Sendable { var circle: Circle.ID?; var isMoving = false }
+    enum Action: Sendable { case moveTapped, deleteTapped }
+    enum Event: Equatable, Sendable { case circlePicked(Answer<Circle.ID>), deleted }
+
+    struct Requests: Sendable {
+        var close: Tell<Void>
+        var memberRemoved: Tell<Member.ID>
+        var pickCircle: Ask<Void, Circle.ID>
+    }
+
+    func reduce(into state: inout State, _ message: Message) -> Effect {
+        switch message {
+        case .action(.moveTapped):
+            state.isMoving = true
+            return .ask(\.pickCircle) { .circlePicked($0) }
+        case let .event(.circlePicked(.answered(circle))):
+            state.isMoving = false
+            state.circle = circle
+            return .none
+        case .event(.circlePicked(.unanswered)):
+            state.isMoving = false
+            return .none
+        case .action(.deleteTapped):
+            return .run { [members, id] send in
+                try await members.delete(id)
+                await send(.deleted)
+            }
+        case .event(.deleted):
+            return .combine(.perform(\.memberRemoved, id), .perform(\.close))
+        }
+    }
+}
+```
+
+Where the store is created, every request gets its handler:
+
+```swift
+let detail = Store(
+    initial: .init(),
+    reducer: MemberDetailReducer(id: id, members: members),
+    requests: .init(
+        close: .send(to: stack, .pop),
+        memberRemoved: .send(to: people) { .memberRemoved($0) },
+        pickCircle: Ask(using: layers) { _, reply, layers in
+            let picker = Store(initial: .init(), reducer: CirclePickerReducer(),
+                               requests: .init(done: reply.tell))
+            reply.bind(to: picker,
+                       start: { layers.send(.present($0)) },
+                       end:   { layers.send(.dismiss($0)) })
+        }
     )
+)
+```
+
+`stack`, `people` and `layers` are stores of the app. The detail screen knows none of them.
+
+### Tell: no answer
+
+A `Tell<Input>` asks another store to do something. The reducer performs it with `.perform(\.close)`, or `.perform(\.memberRemoved, id)` when it takes input. The input is `Hashable`, so two effects can be compared in tests.
+
+The handler runs on MainActor once the reducer has returned and its new state is in place, in the order of the effects. Handlers:
+
+- `.send(to: store, action)`, or `.send(to: store) { action(for: $0) }` — send an action to a store
+- `Tell(using: stores…) { input, stores… in … }` — do more with one or several stores
+- `Tell { input in … }` — anything else
+- `.ignore` — nothing, for tests and previews
+
+### Ask: an answer now, later or never
+
+An `Ask<Input, Value>` waits for an answer, such as a choice on another screen. The reducer asks with `.ask(\.pickCircle) { .circlePicked($0) }`, and the answer comes back as that event: `.answered(value)` or `.unanswered`. A reducer that asks needs an `Event`.
+
+The handler gets a `Reply`. It answers with `reply.answer(value)` or `reply.decline()`, or gives `reply.tell` to the requests of the store that answers. Only the first answer counts.
+
+The request always ends, and the reducer always learns how. `.unanswered` comes when:
+
+- the handler declines;
+- the store bound with `reply.bind(to:start:end:)` is released before answering, such as a sheet swiped away;
+- a store given to `Ask(using:)` is gone when the request comes;
+- the reply is released without an answer, so nobody can answer any more.
+
+`bind(to:start:end:)` runs `start` at once, to show the store that answers, and `end` exactly once when the request ends while that store is still alive, to take it away. The store that asked gets its event before `end` runs. If the bound store is gone already, `end` doesn't run.
+
+The request is cancelled when the store that asked is released, or returns `.cancel(id:)` for an `.ask` made `.cancellable(id:)`; `cancelInFlight: true` cancels the previous one. The late answer is dropped, no event comes, and the reply runs `end`, or `onCancel` for a handler whose answer doesn't come from a store, such as a system photo picker.
+
+A handler that answers at once is delivered at once, nested like any synchronous message. `Ask.answer(value)` and `Ask.decline` answer at once, for tests and previews.
+
+### Rules
+
+- **Reach a store in a handler through `using:` or `.send(to:)`.** They hold it weakly and pass it to the handler as a parameter. A store used directly in a plain `Tell { }` or `Ask { }` closure is held strongly, and two stores that hold each other this way are never released. Name the parameter like the store, so the outer one can't be captured by mistake.
+- **Keep shared data in a service.** When several stores need one fact, such as the signed-in user, keep it in a service that each reducer takes through its initializer and follows from `.run`. Requests ask another store to do something; they don't watch its state.
+- **Pass services, not stores, to a reducer's initializer.** A `Store` passed there works, but bypasses requests: the link no longer shows where the stores are created, and the compiler checks nothing. Network, storage and analytics are services: they don't go in `Requests`.
+- **Don't persist that a reducer waits for an answer.** After a relaunch no answer comes, and a button would wait forever. The same goes for a loading flag set before a `.run`.
+- **A nested type named `Requests` declares requests.** As with `Event`, a reducer with a nested type that happens to have this name needs `requests:` to create its store. Rename the type if that isn't what you mean.
+
+## When a store stops
+
+A store works while something holds it. Once nothing does, it stops and ends what it was part of:
+
+- the effects it has in flight are cancelled;
+- the requests it asked and still waits answers for are cancelled: a late answer is dropped, and each reply runs its `end` or `onCancel`;
+- a request whose reply is bound to it with `bind(to:start:end:)` gets `.unanswered`.
+
+Neither an effect nor a `.send(to:)` or `using:` handler keeps a store alive, so a screen's store stops once the app lets go of the screen, such as when it is popped.
+
+> Cancellation is cooperative, here as in `.cancel(id:)`. An effect that doesn't observe it runs to its end, but what it sends afterwards goes nowhere.
+
+## SwiftUI
+
+FlowKit has no SwiftUI code of its own. A view holds its store as a property, `@State` when it creates the store and `let` when it is given one, and reads `store.state`.
+
+A control that needs a `Binding` gets one from SwiftUI, reading the state and sending an action:
+
+```swift
+TextField("Name", text: Binding(
+    get: { store.state.name },
+    set: { store.send(.nameChanged($0)) }
+))
+```
+
+Animate a change where the view shows it, or where the action is sent:
+
+```swift
+List(store.state.items) { item in
+    ItemRow(item: item)
+}
+.animation(.spring(), value: store.state.items)
+
+Button("Clear") {
+    withAnimation { store.send(.clearTapped) }
 }
 ```
 
-The macro expands to:
-
-```swift
-extension StoreValues {
-    fileprivate struct __Store_counterStore: StoreKey {
-        @MainActor static let defaultValue: Store<CounterReducer> =
-            .init(initial: .init(), reducer: .init())
-    }
-    var counterStore: Store<CounterReducer> {
-        get { self[__Store_counterStore.self] }
-        set { self[__Store_counterStore.self] = newValue }
-    }
-}
-```
-
-### @Shared
-
-Pull a registered store into a SwiftUI view:
-
-```swift
-struct CounterView: View {
-    @Shared(\.counterStore) var store
-
-    var body: some View {
-        Text("\(store.state.count)")
-    }
-}
-```
-
-`@Shared` resolves the store from `StoreValues` once, at init time. The wrapped value is read-only — for test-time overrides use `StoreValues.withValues { ... }`:
-
-```swift
-StoreValues.withValues { values in
-    values.counterStore = Store(initial: .init(count: 42), reducer: CounterReducer())
-} operation: {
-    // store reads inside this closure see the override
-}
-```
-
-A `@Sendable` async overload exists for use inside `Task { … }`.
-
-## SwiftUI bindings
-
-`Store` exposes four `binding(...)` overloads for driving SwiftUI controls:
-
-```swift
-// 1. Custom getter and action-returning setter
-store.binding(get: { someValue }, set: { .didChange($0) })
-
-// 2. Getter receives the state
-store.binding(get: \.someValue, set: { .didChange($0) })
-
-// 3. KeyPath + action factory
-store.binding(for: \.username, set: { .usernameChanged($0) })
-
-// 4. KeyPath + a single action dispatched on every change
-store.binding(for: \.isPresented, set: .didDismiss)
-```
-
-Getters capture the store strongly so SwiftUI never reads through a dangling reference; setters capture weakly so a discarded `Binding` does not extend the store's lifetime.
+`withAnimation` covers what the action changes right away. A change that arrives later, from a `.run` effect, is animated by `.animation(_:value:)` on the view.
 
 ## Logging
 
@@ -410,6 +430,8 @@ Logger.formatStyle = .short      // .full | .short | .abbreviated
 ```
 
 Both properties are thread-safe.
+
+Requests are logged with the operation's name: `MemberDetailReducer → close`, `MemberDetailReducer → memberRemoved(42)`, and an answer as `MemberDetailReducer ← pickCircle: answered(7)`. In debug builds, requests nested more than 64 deep are logged as a fault: a handler sends to a store whose reducer asks back, most likely in a cycle.
 
 ## Testing
 
@@ -435,7 +457,185 @@ let effect = ItemsReducer(api: .stub).reduce(into: &state, .event(.loaded([item]
 #expect(state.items == [item])
 ```
 
+A reducer that [talks to another store](#talking-to-another-store) needs no other store in a test. Applied directly, it performs nothing; the effect it returns says what it asks, and `event(answering:)` says which event an answer becomes:
+
+```swift
+let reducer = MemberDetailReducer(id: 42, members: .stub)
+var state = MemberDetailReducer.State()
+
+let removed = reducer.reduce(into: &state, .event(.deleted))
+#expect(removed == .combine(.perform(\.memberRemoved, 42), .perform(\.close)))
+
+let move = reducer.reduce(into: &state, .action(.moveTapped))
+#expect(move.event(answering: .answered(circle)) == .circlePicked(.answered(circle)))
+```
+
+A store under test gets ready-made handlers:
+
+```swift
+let store = Store(initial: .init(), reducer: MemberDetailReducer(id: 42, members: .stub), requests: .init(
+    close: .ignore,
+    memberRemoved: .ignore,
+    pickCircle: .answer(circle)          // or .decline for .unanswered
+))
+```
+
 For stores that persist their state, see [Testing a persistent store](#testing-a-persistent-store).
+
+## Migrating from 0.4
+
+### Swift 6.2
+
+The package needs Swift 6.2 (Xcode 26). The minimum OS versions are the same.
+
+### Actions and events
+
+Until 0.4 a reducer had one list, `Action`, and implemented `reduce(into:action:)`. Its effects sent actions from that list, and so could any caller.
+
+```swift
+// before
+enum Action { case refreshTapped, loaded([Item]) }
+
+func reduce(into state: inout State, action: Action) -> Effect<Action> {
+    switch action {
+    case .refreshTapped:
+        return .run { send in await send(.loaded(try await api.items())) }
+    case let .loaded(items):
+        state.items = items
+        return .none
+    }
+}
+
+// after
+enum Action { case refreshTapped }
+enum Event { case loaded([Item]) }
+
+func reduce(into state: inout State, _ message: Message) -> Effect {
+    switch message {
+    case .action(.refreshTapped):
+        return .run { send in await send(.loaded(try await api.items())) }
+    case let .event(.loaded(items)):
+        state.items = items
+        return .none
+    }
+}
+```
+
+1. Change the signature to `reduce(into:_:)`, returning `Effect`, and switch over `message`.
+2. Wrap each case in `.action(...)`.
+
+That is enough to compile: effects keep sending the same cases, which are still actions, and callers can still send them too.
+
+3. To stop callers from sending a case, move it to an `Event` enum and wrap it in `.event(...)` instead. Do this for whatever only an effect should send, such as the result of a request.
+
+### Stores are passed, not registered
+
+The global registry is removed: `StoreValues`, `StoreKey`, `@Inject`, `@Shared`, `shared(_:)` in a reducer, and sending with a key path. A store is created by the code that assembles the app, which also says what each reducer's requests do.
+
+| Before | After |
+|---|---|
+| `extension StoreValues { @Inject var cartStore … }` | create the store where the app is assembled, and pass it on |
+| `@Shared(\.cartStore) var store` in a view | `let store: Store<CartReducer>` on the view |
+| `.send(\.cartStore, action: .clear)` | `var clearCart: Tell<Void>` in `Requests`, `.perform(\.clearCart)` in the reducer, and `clearCart: .send(to: cart, .clear)` where its store is created |
+| `await send(\.cartStore, action: .clear)` in `.run` | send an event back from `.run`, and return `.perform(\.clearCart)` for it |
+| `shared(\.cartStore)` in a reducer | keep the data in a service each reducer takes through `init`, and follow it from `.run` |
+| `StoreValues.withValues { … }` in a test | give the test's handlers in `requests:`, such as `.ignore` or `.answer(value)` |
+
+```swift
+// before
+extension StoreValues {
+    @Inject var cartStore: Store<CartReducer> = .init(initial: .init(), reducer: .init())
+}
+
+struct CheckoutReducer: Reducer {
+    func reduce(into state: inout State, _ message: Message) -> Effect {
+        switch message {
+        case let .event(.orderPlaced(order)):
+            state.order = order
+            return .send(\.cartStore, action: .clear)
+        }
+    }
+}
+
+let checkout = Store(initial: .init(), reducer: CheckoutReducer())
+
+// after
+struct CheckoutReducer: Reducer {
+    struct Requests: Sendable {
+        var clearCart: Tell<Void>
+    }
+
+    func reduce(into state: inout State, _ message: Message) -> Effect {
+        switch message {
+        case let .event(.orderPlaced(order)):
+            state.order = order
+            return .perform(\.clearCart)
+        }
+    }
+}
+
+let cart = Store(initial: .init(), reducer: CartReducer())
+let checkout = Store(initial: .init(), reducer: CheckoutReducer(), requests: .init(
+    clearCart: .send(to: cart, .clear)
+))
+```
+
+A reducer that reached no other store keeps `Store(initial:reducer:)`.
+
+One thing behaves differently. `.send(\.cartStore, action:)` delivered the action while `reduce` was still running, before this store's new state was in place. A request's handler runs after. See [Talking to another store](#talking-to-another-store).
+
+The package no longer depends on swift-syntax.
+
+### Bindings
+
+`Store.binding(...)` is removed. Build the `Binding` in the view:
+
+```swift
+// before
+TextField("Name", text: store.binding(for: \.name, set: { .nameChanged($0) }))
+
+// after
+TextField("Name", text: Binding(
+    get: { store.state.name },
+    set: { store.send(.nameChanged($0)) }
+))
+```
+
+An app with many bindings can keep its call sites by adding the helper to its own UI module:
+
+```swift
+import FlowKit
+import SwiftUI
+
+extension Store {
+    func binding<Value>(
+        for keyPath: KeyPath<State, Value> & Sendable,
+        set action: @escaping @Sendable (Value) -> Action
+    ) -> Binding<Value> {
+        Binding(
+            get: { self.state[keyPath: keyPath] },
+            set: { [weak self] in self?.send(action($0)) }
+        )
+    }
+}
+```
+
+### Animations
+
+`.animation(_:)` on an effect is removed. Animate in the view instead:
+
+```swift
+// before, in the reducer
+return .send(.loaded(items)).animation(.spring())
+
+// after, in the view
+List(store.state.items) { item in
+    ItemRow(item: item)
+}
+.animation(.spring(), value: store.state.items)
+```
+
+See [SwiftUI](#swiftui).
 
 ## License
 

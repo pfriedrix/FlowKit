@@ -3,9 +3,6 @@
 ///
 /// Inside a reducer this type is spelled ``Reducer/Message``. `Store.send(_:)` wraps
 /// what it is given in `.action`; an effect sends back either kind.
-///
-/// - Parameters:
-///   - R: The reducer the message is for.
 public enum MessageOf<R: Reducer>: Sendable {
 
     /// One of the reducer's actions: what code outside the store may send.
@@ -17,11 +14,7 @@ public enum MessageOf<R: Reducer>: Sendable {
 
 extension MessageOf: Equatable where R.Action: Equatable, R.Event: Equatable {}
 
-/// A protocol that defines the basic requirements for a reducer in a state management system.
-///
-/// The `Reducer` protocol is responsible for handling actions and updating
-/// the state accordingly. Reducers take the current state and a message,
-/// and return an effect that can trigger side effects.
+/// Turns a store's state and a message into the new state and an effect.
 ///
 /// A reducer lists what code outside the store may send as `Action`:
 ///
@@ -59,15 +52,8 @@ extension MessageOf: Equatable where R.Action: Equatable, R.Event: Equatable {}
 ///     }
 /// }
 /// ```
-///
-/// An effect can send back either kind: an event, or one of the reducer's own actions.
-///
-/// - Parameters:
-///   - State: The type representing the state managed by the reducer.
-///   - Action: The type representing the actions that code outside the store may send.
 public protocol Reducer<State, Action>: Sendable {
 
-    /// The type of state being stored.
     associatedtype State: Sendable
 
     /// The type of action that code outside the store may send.
@@ -80,15 +66,20 @@ public protocol Reducer<State, Action>: Sendable {
     /// all actions.
     associatedtype Event: Sendable = Never
 
+    /// What the reducer may ask of other stores. Each property is one operation, such
+    /// as a ``Tell`` when no answer is needed.
+    ///
+    /// The code that creates the store gives a handler for every operation through
+    /// `Store(initial:reducer:requests:)`, so the compiler checks both sides: the
+    /// reducer asks only for what is declared here, and no store is created without a
+    /// handler for each operation. A reducer that needs nothing from other stores
+    /// leaves it out, and its requests are ``Standalone``.
+    ///
+    /// Services such as the network or storage don't belong here: pass them to the
+    /// reducer's initializer and call them from `.run`.
+    associatedtype Requests: Sendable = Standalone
+
     /// Reduces the current state by applying an action from outside or an event from an effect.
-    ///
-    /// This method modifies the state based on the provided message and returns
-    /// an effect that may trigger side effects and send actions and events back.
-    ///
-    /// - Parameters:
-    ///   - state: The current state of the application, which will be modified by the message.
-    ///   - message: The action or the event to apply to the state.
-    /// - Returns: An effect that may trigger further state updates.
     @MainActor
     func reduce(into state: inout State, _ message: Message) -> Effect
 }

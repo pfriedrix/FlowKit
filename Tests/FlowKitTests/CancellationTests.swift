@@ -189,20 +189,20 @@ struct CancellationTests {
         let taskId = "leak_\(UUID().uuidString)"
         let store = Store(initial: CancellableReducer.State(), reducer: CancellableReducer(taskId: taskId))
 
-        let baseline = store.tasks.values.filter({ $0.id != nil }).count
+        let baseline = store.inFlight.values.filter({ $0.id != nil }).count
 
         store.send(.startCancellableTask)
 
         // Registration is synchronous on MainActor — entry must already exist.
-        #expect(store.tasks.values.filter({ $0.id != nil }).count == baseline + 1)
+        #expect(store.inFlight.values.filter({ $0.id != nil }).count == baseline + 1)
 
         try await waitForStateChange(timeout: 5.0) {
             store.state.data == "Task Completed"
         }
         try await waitForStateChange(timeout: 5.0) {
-            store.tasks.values.filter({ $0.id != nil }).count == baseline
+            store.inFlight.values.filter({ $0.id != nil }).count == baseline
         }
-        #expect(store.tasks.values.filter({ $0.id != nil }).count == baseline)
+        #expect(store.inFlight.values.filter({ $0.id != nil }).count == baseline)
     }
 
     // Test: race fix — a cancel dispatched immediately after start must never be missed.
@@ -245,7 +245,7 @@ struct CancellationTests {
         // Wait out the cancelled first task's completion hop.
         try await Task.sleep(nanoseconds: 200_000_000)
 
-        #expect(store.tasks.values.filter({ $0.id != nil }).count == 1)
+        #expect(store.inFlight.values.filter({ $0.id != nil }).count == 1)
     }
 
     /// Explicit `.cancel(id:)` removes the live replacement from the registry.
@@ -261,9 +261,9 @@ struct CancellationTests {
         store.send(.cancelTask)
 
         try await waitForStateChange(timeout: 5.0) {
-            store.tasks.values.filter({ $0.id != nil }).isEmpty
+            store.inFlight.values.filter({ $0.id != nil }).isEmpty
         }
-        #expect(store.tasks.values.filter({ $0.id != nil }).count == 0)
+        #expect(store.inFlight.values.filter({ $0.id != nil }).count == 0)
     }
 
     // Test 6: Verify cancellation prevents task execution

@@ -50,9 +50,6 @@ extension Persistable {
     ///
     /// Goes through ``UserDefaultsPersistence``, so the stored format and the handling
     /// of decoding failures are the same as for `persistence: .userDefaults(key:)`.
-    ///
-    /// - Returns: The decoded instance if successful, or `nil` if decoding fails or no
-    ///   data is found.
     public static func load() -> Self? {
         UserDefaultsPersistence<Self>(key: key).load()
     }
